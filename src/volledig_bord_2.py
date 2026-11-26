@@ -2,11 +2,13 @@
 """Dambord opbouwen + dammen spelen met de xArm, alles in één script.
 
 Verloop:
-  1. Scene opbouwen: vraagt hoeveel dammen (1 = alleen A1, 20 = de eerste 20, 40 = alle),
+  1. Scene opbouwen: zet automatisch alle 40 dammen (met --aantal 1|20 kan het ook anders),
      zet het dambord (STL, vastgemaakt aan 'world') en de gekozen dammen in de planning scene.
   2. Dammen: telkens een zet vragen als 'B4,C5' (van vak, naar vak):
        - schijf oppakken, 45 mm optillen (OPTILLEN), rechtstreeks naar het doelvak, zakken, loslaten
        - arm terug naar de home-positie
+     Springt een schijf diagonaal over een schijf van de tegenstander (bv. B4,D6), dan wordt die
+     geslagen schijf naast het bord gezet: witte links, zwarte rechts (WIT_LINKS).
      START = alle dammen terug op hun beginvak, S = stoppen.
   3. Bij S: arm naar home, daarna worden het bord en alle dammen uit de scene verwijderd.
 
@@ -88,6 +90,13 @@ WIT = (0.95, 0.95, 0.90)
 ZWART = (0.08, 0.08, 0.08)
 EERSTE_20_KLEUR = WIT                  # de eerste 20 dammen (rijen 1-4); de tweede 20 zijn de andere kleur
 TWEEDE_20_KLEUR = ZWART
+
+# --- Slaan (basis damregel): een schijf die overgesprongen wordt, gaat naast het bord ---
+TAFEL_Z = 0.0          # hoogte van de tafel naast het bord (m); het bord ligt ca. 15 mm hoger
+WIT_LINKS = True       # True: geslagen witte dammen links (A-kant, +y), zwarte rechts (J-kant, -y)
+                       # False: omgekeerd
+ZIJ_AFSTAND = 1.5      # afstand van de buitenste vakkolom tot de eerste plek naast het bord (in vakken)
+ZIJ_MARGE = 0.035      # minimale afstand (m) tussen twee dammen op de zijplekken
 
 # --- Bordindeling: vakken A1 t/m J10 (10 x 10) ---
 # Middelpunten van twee hoekvakken (mm, in het base-frame van de robot).
@@ -814,6 +823,79 @@ def controleer_zet(node, van_x, van_y, eind_x, eind_y):
     return None
 
 
+def reis_hoogte():
+    """z van de vingertoppen tijdens het verplaatsen (en in home), boven alle dammen op het bord."""
+    return (SCHIJF_Z + CILINDER_HOOGTE / 2.0 + CLEARANCE + TCP_OFFSET - GRIJP_DIEPTE + OPTILLEN)
+
+
+def op_bord(x, y):
+    """True als (x, y) in m binnen het speelveld ligt (de vakken A1..J10, met een halve vak marge)."""
+    (x0, y0), (x1, y1) = A1_MM, J10_MM
+    marge = 0.025
+    return (x0 / 1000.0 - marge <= x <= x1 / 1000.0 + marge
+            and y1 / 1000.0 - marge <= y <= y0 / 1000.0 + marge)
+
+
+def schijf_midden_z(x, y, hoogte):
+    """z van het middelpunt van een schijf die op (x, y) staat: op het bord of op de tafel ernaast."""
+    return SCHIJF_Z if op_bord(x, y) else TAFEL_Z + hoogte / 2.0
+
+
+def is_wit(naam):
+    """True als schijf 'naam' wit is (de eerste 20 hebben EERSTE_20_KLEUR, de rest TWEEDE_20_KLEUR)."""
+    eerste = SCHIJF_IDS.index(naam) < len(EERSTE_20)
+    return (EERSTE_20_KLEUR == WIT) if eerste else (TWEEDE_20_KLEUR == WIT)
+
+
+def zoek_geslagen(node, van_vak, vak):
+    """Basis damregel: springt de schijf diagonaal 2 vakken over een schijf van de tegenstander,
+    dan is die geslagen. Geeft de naam van de geslagen schijf, anders None."""
+    kol1, rij1 = COLUMNS.index(van_vak[0]), int(van_vak[1:])
+    kol2, rij2 = COLUMNS.index(vak[0]), int(vak[1:])
+    if abs(kol2 - kol1) != 2 or abs(rij2 - rij1) != 2:
+        return None
+    midden = f"{COLUMNS[(kol1 + kol2) // 2]}{(rij1 + rij2) // 2}"
+    mover = zoek_schijf(node, *square_to_xy(van_vak))
+    geslagen = zoek_schijf(node, *square_to_xy(midden))
+    if mover and geslagen and geslagen != mover and is_wit(geslagen) != is_wit(mover):
+        return geslagen
+    return None
+
+
+def vrije_zijplek(node, wit):
+    """Eerste vrije plek naast het bord voor een geslagen schijf: witte links, zwarte rechts
+    (of omgekeerd met WIT_LINKS). Geeft (naam, x, y) in m, of None als alles bezet is."""
+    posities = list(schijf_posities(node).values())
+    (x0, y0), (x1, y1) = A1_MM, J10_MM
+    stap_y = abs(y1 - y0) / (len(COLUMNS) - 1) / 1000.0
+    links = (wit == WIT_LINKS)
+    for kolom in range(2):   # 2 kolommen van 10 = 20 plekken per kant
+        afstand = (ZIJ_AFSTAND + kolom) * stap_y
+        y = y0 / 1000.0 + afstand if links else y1 / 1000.0 - afstand
+        for rij in range(1, NUM_ROWS + 1):
+            x = (x0 + (x1 - x0) * (rij - 1) / (NUM_ROWS - 1)) / 1000.0
+            if not any(math.hypot(px - x, py - y) < ZIJ_MARGE for px, py in posities):
+                return f"{'links' if links else 'rechts'} {kolom * NUM_ROWS + rij}", x, y
+    return None
+
+
+def zet_naast_bord(node, log, straight, pose_plan, execute, naam):
+    """Zet de geslagen schijf 'naam' op een vrije plek naast het bord. Zelfde uitkomst als verplaats()."""
+    positie = schijf_posities(node).get(naam)
+    if positie is None:
+        log.warn(f"Geslagen schijf '{naam}' niet gevonden in de scene.")
+        return None
+    plek = vrije_zijplek(node, is_wit(naam))
+    if plek is None:
+        log.warn("Geen vrije plek naast het bord meer voor de geslagen schijf.")
+        return None
+    plek_naam, plek_x, plek_y = plek
+    log.info(f"Geslagen '{naam}' gaat naar plek {plek_naam} naast het bord.")
+    return verplaats(node, log, straight, pose_plan, execute,
+                     f"({positie[0] * 1000:.0f}, {positie[1] * 1000:.0f}) mm",
+                     positie[0], positie[1], plek_naam, plek_x, plek_y)
+
+
 def verplaats(node, log, straight, pose_plan, execute, van_vak, van_x, van_y,
               vak, eind_x, eind_y):
     """Schijf op van_vak oppakken, optillen, naar vak brengen, zakken en loslaten.
@@ -845,13 +927,22 @@ def verplaats(node, log, straight, pose_plan, execute, van_vak, van_x, van_y,
     hoogte = prim_height(prim)
     pak_z = top_z + CLEARANCE + TCP_OFFSET - GRIJP_DIEPTE
     midden_z = top_z - hoogte / 2.0   # huidige z van het middelpunt
+    # Het doel kan op het bord of op de tafel ernaast liggen (andere hoogte)
+    eind_midden_z = schijf_midden_z(eind_x, eind_y, hoogte)
+    pak_z_eind = pak_z + (eind_midden_z - midden_z)
     log.info(f"Voorwerp '{BOX_ID}': x={x:.3f}, y={y:.3f}, bovenkant z={top_z:.3f} "
              f"-> doel z={pak_z:.3f}")
 
     # 2. Naar het voorwerp (vanuit elke startpositie)
     # Eerst op reishoogte boven de schijf (horizontale rechte lijn, vrij van andere schijven),
     # daarna recht naar beneden. Rechtstreeks schuin naar beneden naar de schijf botst vaak.
-    reis_z = pak_z + OPTILLEN
+    reis_z = reis_hoogte()
+    # Staat de arm lager dan de reishoogte (bv. net een schijf losgelaten), dan eerst recht omhoog
+    huidig = huidige_tcp(node)
+    if huidig is not None and huidig[2] < reis_z - HOME_TOLERANTIE:
+        log.info("Eerst recht omhoog naar reishoogte...")
+        if not straight_to(node, straight, execute, make_pose(huidig[0], huidig[1], reis_z)):
+            log.warn("Recht omhoog mislukt: toch verder.")
     log.info("Naar boven het voorwerp (reishoogte)...")
     if not go_to(node, log, straight, pose_plan, execute, x, y, reis_z):
         log.warn("Kan niet boven de schijf komen; niets vastgemaakt.")
@@ -871,7 +962,7 @@ def verplaats(node, log, straight, pose_plan, execute, van_vak, van_x, van_y,
     # 4. Eerst OPTILLEN, zodat de schijf niet tegen andere schijven botst, dan naar het vak
     #    op verhoogde hoogte en daar weer zakken. De weg is rechtstreeks (kortste weg);
     #    met TRAVEL_Y kun je een omweg via een vaste Y afdwingen.
-    reis_z = pak_z + OPTILLEN
+    reis_z = reis_hoogte()
     log.info(f"Optillen ({OPTILLEN * 1000:.0f} mm)...")
     if not straight_to(node, straight, execute, make_pose(x, y, reis_z)):
         log.error("Recht omhoog optillen mislukt. Voorwerp blijft geattacht.")
@@ -886,17 +977,17 @@ def verplaats(node, log, straight, pose_plan, execute, van_vak, van_x, van_y,
         log.error("Eindpositie niet bereikt. Voorwerp blijft geattacht.")
         return False
     log.info("Zakken...")
-    if not straight_to(node, straight, execute, make_pose(eind_x, eind_y, pak_z)):
+    if not straight_to(node, straight, execute, make_pose(eind_x, eind_y, pak_z_eind)):
         log.error("Recht omlaag zakken mislukt. Voorwerp blijft geattacht.")
         return False
     log.info("Arm staat op de eindpositie.")
 
     # 5. Detachen en op het vak (zelfde z als eerst) in de wereld zetten
-    if not detach_and_place(node, prim, eind_x, eind_y, midden_z):
+    if not detach_and_place(node, prim, eind_x, eind_y, eind_midden_z):
         log.error("Detachen mislukt.")
         return False
     log.info(f"'{BOX_ID}' staat op vak {vak} (x={eind_x * 1000:.0f} mm, "
-             f"y={eind_y * 1000:.0f} mm, z={midden_z * 1000:.0f} mm).")
+             f"y={eind_y * 1000:.0f} mm, z={eind_midden_z * 1000:.0f} mm).")
     return True
 
 
@@ -928,8 +1019,7 @@ def ga_naar_home(node, log, execute, alleen_als_nodig=True):
         # Met de gripper (172 mm) zou alle gewrichten 0 de vingertoppen onder het bord brengen,
         # dus ga naar een veilig punt boven het bord (tool naar beneden).
         # zelfde hoogte als tijdens het verplaatsen van een schijf (reis_z in verplaats())
-        schijf_top = SCHIJF_Z + CILINDER_HOOGTE / 2.0
-        home_z = schijf_top + CLEARANCE + TCP_OFFSET - GRIJP_DIEPTE + OPTILLEN
+        home_z = reis_hoogte()
         home_pose = make_pose(HOME_XY[0], HOME_XY[1], home_z)
         huidig = huidige_tcp(node)
         if (alleen_als_nodig and huidig is not None
@@ -1079,8 +1169,8 @@ def zet_terug(node, log, straight, pose_plan, execute):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--mesh", default=None, help="pad naar dambord_volledig.stl (optioneel)")
-    parser.add_argument("--aantal", default=None,
-                        help="aantal dammen: 1, 20 of 40 (anders wordt het gevraagd)")
+    parser.add_argument("--aantal", default="40",
+                        help="aantal dammen: 1, 20 of 40 (standaard 40, er wordt niets meer gevraagd)")
     parser.add_argument("--zet", default=None, metavar="VAN,NAAR",
                         help="eerste zet direct meegeven (bv. --zet B4,C5)")
     parser.add_argument("--reset", action="store_true",
@@ -1090,7 +1180,7 @@ def main():
                              "(beweegt de arm naar een testpunt)")
     args, _ = parser.parse_known_args()
 
-    # Eerst vragen hoeveel dammen (nog vóór ROS start)
+    # Aantal dammen: standaard 40, wordt niet meer gevraagd (ask_aantal krijgt de waarde van --aantal)
     aantal = None if args.reset else ask_aantal(args.aantal)
 
     rclpy.init()
@@ -1150,6 +1240,7 @@ def main():
             log.warn(f"Zet {van_vak} -> {vak} niet mogelijk: {reden} Kies een andere zet.")
             continue
 
+        geslagen = zoek_geslagen(node, van_vak, vak)   # basis damregel: over een tegenstander gesprongen?
         resultaat = verplaats(node, log, straight, pose_plan, execute,
                               van_vak, van_x, van_y, vak, eind_x, eind_y)
         if resultaat is False:   # echte fout: de schijf kan nog vastzitten
@@ -1158,7 +1249,19 @@ def main():
             return
         if resultaat is None:
             log.warn(f"Zet {van_vak} -> {vak} niet uitgevoerd. Kies een andere zet.")
-        # Na elke zet terug naar de home-positie
+        # Geslagen schijf direct daarna naast het bord zetten (witte links, zwarte rechts),
+        # zonder eerst naar home te gaan
+        if resultaat and geslagen is not None:
+            log.info(f"'{geslagen}' is geslagen: wordt naast het bord gezet.")
+            slag = zet_naast_bord(node, log, straight, pose_plan, execute, geslagen)
+            if slag is False:
+                log.error("Fout: gestopt zonder op te ruimen (controleer de scene).")
+                rclpy.shutdown()
+                return
+            if slag is None:
+                log.warn(f"Geslagen schijf '{geslagen}' niet verplaatst: haal hem eventueel zelf weg.")
+
+        # Daarna terug naar de home-positie
         if not ga_naar_home(node, log, execute):
             rclpy.shutdown()
             return
