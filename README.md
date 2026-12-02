@@ -22,9 +22,24 @@ Read the explanation on the [moveit page](https://moveit.picknik.ai/main/doc/exa
 
 ## Prerequisites
 
-* Ubuntu/Linux or Windows 10/11 with WSL2
-* Docker
-* For WSL2: WSLg (included in Windows 11, or Windows 10 build 21364+)
+* Ubuntu/Linux, or Windows 10/11 with **WSL2** and **WSLg** (included in Windows 11, or Windows 10 build 21364+)
+* Docker (on Windows: Docker Desktop with **Settings → Resources → WSL Integration** enabled for your WSL distro)
+* Optional (Windows): [VS Code](https://code.visualstudio.com/) with the **WSL** extension
+
+### Windows setup (WSL2 required)
+
+On Windows, **WSL2 is required**. Clone and run this repository inside the WSL2 Linux filesystem (for example `~/XARM7`, **not** under `/mnt/c` or `/mnt/d`):
+
+```bash
+# Inside your WSL2 (Ubuntu) terminal
+git clone https://github.com/hans-naert/xARM7.git ~/XARM7
+cd ~/XARM7
+code .                  # opens the repo in VS Code via the WSL extension
+docker compose build
+docker compose run --rm xarm7-ctl planner
+```
+
+This must be done inside WSL2 because RViz requires the WSLg display socket, the Linux container expects `LF` line endings and Linux file permissions, and `colcon` builds are much faster on the Linux filesystem.
 
 ### Installation
 
@@ -326,7 +341,8 @@ XARM7/
 ## Troubleshooting
 
 ### RViz doesn't display / black screen
-Check that the display variable is set:
+* **On Windows:** If RViz fails with `qt.qpa.xcb: could not connect to display`, make sure you are running `docker compose` inside a **WSL2 terminal**, not from PowerShell (from PowerShell, the WSLg mounts `/tmp/.X11-unix` and `/mnt/wslg` are empty).
+* **On Linux / WSL2:** Check that the display variable is set:
 ```bash
 echo $DISPLAY
 ```
