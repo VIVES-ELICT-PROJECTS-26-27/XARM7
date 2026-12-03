@@ -17,8 +17,8 @@ services:
       - ROS_DOMAIN_ID=42
       - ROS_LOCALHOST_ONLY=1
     volumes:
-      - /tmp/.X11-unix:/tmp/.X11-unix:rw
-      - /mnt/wslg:/mnt/wslg
+      - /run/desktop/mnt/host/wslg/.X11-unix:/tmp/.X11-unix:rw
+      - /run/desktop/mnt/host/wslg:/mnt/wslg
       - ./src:/home/ubuntu/src
       - ./scene_objects:/home/ubuntu/scene_objects
       - /dev/input:/dev/input
