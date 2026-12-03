@@ -39,7 +39,7 @@ from shape_msgs.msg import Mesh, MeshTriangle, SolidPrimitive
 from xarm_msgs.srv import PlanSingleStraight, PlanPose, PlanJoint, PlanExec
 
 from gripper_control import (
-    GRIPPER_CLOSED_POSITION,
+    GRIPPER_GRIP_POSITION,
     GRIPPER_OPEN_POSITION,
     command_gripper,
 )
@@ -788,7 +788,7 @@ def verplaats(node, log, straight, pose_plan, execute, van_vak, van_x, van_y,
     log.info("Arm staat bij het voorwerp.")
 
     # 3. Grijp het fysieke stuk en attach daarna het scene-object.
-    command_gripper(node, GRIPPER_CLOSED_POSITION)
+    command_gripper(node, GRIPPER_GRIP_POSITION)
     if not attach_box(node, prim, hoogte):
         log.error("Attach mislukt: voorwerp niet als geattacht gevonden in de planning scene.")
         return False

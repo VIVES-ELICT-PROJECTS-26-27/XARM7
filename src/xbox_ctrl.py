@@ -14,7 +14,7 @@ from rclpy.node import Node
 from std_srvs.srv import Trigger
 
 from gripper_control import (
-    GRIPPER_CLOSED_POSITION,
+    GRIPPER_GRIP_POSITION,
     GRIPPER_OPEN_POSITION,
     command_gripper,
 )
@@ -25,7 +25,7 @@ class XboxController(Node):
     RATE = 30.0
     DEADZONE = 0.12
     ENABLE_BUTTON = 4  # Left bumper; must be held to move.
-    GRIPPER_CLOSE_BUTTON = 0  # A
+    GRIPPER_GRIP_BUTTON = 0  # A
     GRIPPER_OPEN_BUTTON = 1  # B
     AXIS_LEFT_X = 0
     AXIS_LEFT_Y = 1
@@ -61,7 +61,8 @@ class XboxController(Node):
         period = 1.0 / self.RATE
         print(
             f"Reading {self._device}. Hold left bumper (LB) to enable motion; "
-            "press A to close and B to open the gripper. Press Ctrl+C to quit."
+            "press A for a partial checker grip and B to open the gripper. "
+            "Press Ctrl+C to quit."
         )
         try:
             with open(self._device, "rb", buffering=0) as joystick:
@@ -110,8 +111,8 @@ class XboxController(Node):
                         self._stop_servo()
                         self._lease.release()
                 elif value == 1 and self._enabled:
-                    if number == self.GRIPPER_CLOSE_BUTTON:
-                        self._move_gripper(GRIPPER_CLOSED_POSITION)
+                    if number == self.GRIPPER_GRIP_BUTTON:
+                        self._move_gripper(GRIPPER_GRIP_POSITION)
                     elif number == self.GRIPPER_OPEN_BUTTON:
                         self._move_gripper(GRIPPER_OPEN_POSITION)
 

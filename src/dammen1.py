@@ -30,7 +30,7 @@ from shape_msgs.msg import SolidPrimitive
 from xarm_msgs.srv import PlanSingleStraight, PlanPose, PlanJoint, PlanExec
 
 from gripper_control import (
-    GRIPPER_CLOSED_POSITION,
+    GRIPPER_GRIP_POSITION,
     GRIPPER_OPEN_POSITION,
     command_gripper,
 )
@@ -39,7 +39,8 @@ from motion_arbiter import motion_lease_for
 BOX_ID = "Cylinder_0"       # naam van het object in RViz (box of cilinder), bv. "Cylinder_0"
 CLEARANCE = 0.002      # afstand boven de bovenkant van de box (m)
 APPROACH_EXTRA = 0.15  # tussenpunt ligt zoveel hoger dan het doel (m)
-TCP_OFFSET = 0.0       # extra offset voor tool/gripper (m), indien nodig
+TCP_OFFSET = 0.0       # de planner volgt link_tcp, dus geen extra offset.
+GRIJP_DIEPTE = 0.022   # G2-vingertoppen zakken 22 mm onder de bovenkant van de schijf.
 TRAVEL_Y = 0.1         # tijdens het bewegen met de box blijft Y rond deze waarde (m)
 
 # Home-positie: None = alle gewrichten op 0 (xArm-nulstand), of eigen waarden in radialen,
@@ -48,8 +49,12 @@ HOME_JOINTS = None
 
 WORLD_FRAME = "world"  # frame van de planning scene
 
-EEF_LINK = "link_eef"                # link waar de box aan komt te hangen
-TOUCH_LINKS = ["link_eef", "link6"]  # links die de box mogen raken (xarm7 -> link7)
+EEF_LINK = "link_tcp"
+TOUCH_LINKS = [
+    "link6", "link7", "link_eef", "link_tcp", "xarm_gripper_base_link",
+    "left_outer_knuckle", "left_finger", "left_inner_knuckle",
+    "right_outer_knuckle", "right_finger", "right_inner_knuckle",
+]
 
 
 # --- Schaakbord: vakken A1 t/m J10 (10 x 10) ---
@@ -235,10 +240,9 @@ def is_attached(node):
 
 def attach_box(node, prim, height):
     """Verwijder de box uit de wereld en hang hem aan de end-effector."""
-    # De arm staat nu met de tool naar beneden CLEARANCE boven de box:
-    # het box-middelpunt ligt op tool-z = CLEARANCE + TCP_OFFSET + halve hoogte.
+    # Match the G2 fingertip grasp geometry used by volledig_bord_2.py.
     rel = Pose()
-    rel.position.z = CLEARANCE + TCP_OFFSET + height / 2.0
+    rel.position.z = CLEARANCE - GRIJP_DIEPTE + height / 2.0
     rel.orientation.x = 1.0
     rel.orientation.w = 0.0
 
@@ -327,7 +331,7 @@ def main():
         return
     prim, x, y, top_z = box
     height = prim_height(prim)
-    pick_z = top_z + CLEARANCE + TCP_OFFSET
+    pick_z = top_z + CLEARANCE + TCP_OFFSET - GRIJP_DIEPTE
     box_z = top_z - height / 2.0   # huidige z van het box-middelpunt
     log.info(f"Box '{BOX_ID}': x={x:.3f}, y={y:.3f}, bovenkant z={top_z:.3f} -> doel z={pick_z:.3f}")
 
@@ -349,7 +353,7 @@ def main():
     log.info("Arm staat bij de box.")
 
     # 3. Grijp de fysieke box en attach daarna het scene-object.
-    command_gripper(node, GRIPPER_CLOSED_POSITION)
+    command_gripper(node, GRIPPER_GRIP_POSITION)
     if not attach_box(node, prim, height):
         log.error("Attach mislukt: box niet als geattacht gevonden in de planning scene.")
         rclpy.shutdown()

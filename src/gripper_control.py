@@ -10,15 +10,17 @@ from trajectory_msgs.msg import JointTrajectoryPoint
 GRIPPER_ACTION = "/xarm_gripper_traj_controller/follow_joint_trajectory"
 GRIPPER_JOINT = "drive_joint"
 GRIPPER_ACTION_TIMEOUT = 10.0
-GRIPPER_OPEN_POSITION = 0.85
-GRIPPER_CLOSED_POSITION = 0.0
+GRIPPER_OPEN_POSITION = 0.0
+GRIPPER_GRIP_POSITION = 0.55
+GRIPPER_FULLY_CLOSED_POSITION = 0.85
 
 
 def command_gripper(node, position):
     """Move the G2 drive joint and raise if the action does not succeed."""
-    if not 0.0 <= position <= GRIPPER_OPEN_POSITION:
+    if not GRIPPER_OPEN_POSITION <= position <= GRIPPER_FULLY_CLOSED_POSITION:
         raise ValueError(
-            f"Gripper position must be between 0.0 and {GRIPPER_OPEN_POSITION}"
+            "Gripper position must be between "
+            f"{GRIPPER_OPEN_POSITION} and {GRIPPER_FULLY_CLOSED_POSITION}"
         )
 
     clients = getattr(node, "_gripper_action_clients", None)
