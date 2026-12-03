@@ -28,6 +28,8 @@ Nodig: pip install pydraughts (module 'draughts') en xarm-python-sdk.
 
 import argparse
 import copy
+from contextlib import nullcontext
+from functools import wraps
 import glob
 import math
 import os
@@ -52,6 +54,8 @@ from sensor_msgs.msg import JointState
 from shape_msgs.msg import Mesh, MeshTriangle, SolidPrimitive
 from std_msgs.msg import ColorRGBA
 from xarm.wrapper import XArmAPI
+
+from motion_arbiter import MotionLeaseBusy, MotionLeaseClient
 
 # =====================================================================================
 # Instellingen: arm en bordcoördinaten (uit ros_draught.py)
@@ -742,6 +746,28 @@ def ruim_alles_op(node, log):
 # =====================================================================================
 
 arm = None   # XArmAPI, of None bij --zonder-arm
+motion_lease = None
+
+
+def motion_context():
+    if arm is None:
+        return nullcontext()
+    if motion_lease is None:
+        raise RuntimeError("motion arbiter is not initialized")
+    return motion_lease.hold()
+
+
+def arm_motion(function):
+    @wraps(function)
+    def wrapped(*args, **kwargs):
+        if arm is None:
+            return function(*args, **kwargs)
+        if motion_lease is None:
+            raise RuntimeError("motion arbiter is not initialized")
+        with motion_lease.hold():
+            return function(*args, **kwargs)
+
+    return wrapped
 
 
 class RosJointPublisher:
@@ -799,6 +825,7 @@ def recover():
     time.sleep(0.5)
 
 
+@arm_motion
 def move_to_coords(target_x, target_y, target_z):
     """Rechte Cartesische verplaatsing naar (x, y, z) mm met de tool naar beneden."""
     print(f"Beweeg -> X: {target_x:.1f} mm, Y: {target_y:.1f} mm, Z: {target_z:.1f} mm")
@@ -817,6 +844,7 @@ def move_to_coords(target_x, target_y, target_z):
     return False
 
 
+@arm_motion
 def gripper(positie):
     if arm is not None:
         if arm.error_code != 0 or arm.state in (4, 5):
@@ -828,6 +856,7 @@ def gripper(positie):
         time.sleep(0.3)
 
 
+@arm_motion
 def pick_and_place(from_xy, to_xy, extra_pak_diepte_mm=0.0, pak_laag=0, plaats_laag=0):
     """True als alle bewegingen gelukt zijn. Stopt direct bij de eerste mislukte beweging.
     pak_laag / plaats_laag: laag in een stapel waar de schijf vandaan komt / op komt (0 = op de tafel)."""
@@ -850,6 +879,7 @@ def pick_and_place(from_xy, to_xy, extra_pak_diepte_mm=0.0, pak_laag=0, plaats_l
     return move_to_coords(tx, ty, z_reis_naar)
 
 
+@arm_motion
 def ga_naar_home():
     """Arm recht omhoog naar reishoogte en dan in een rechte lijn naar het midden van het bord;
     blijft staan als hij er al staat."""
@@ -881,6 +911,7 @@ def afleg_positie(wit=None):
     return x, y, n // 10
 
 
+@arm_motion
 def execute_board_move(node, from_col_row, to_col_row, captured_col_rows):
     """Verplaatst eerst het aanvallende stuk, haalt daarna de geslagen stukken van het bord."""
     from_xy = square_to_board_coords(*from_col_row)
@@ -978,6 +1009,7 @@ def vrije_startplekken(groep, vanaf_xy):
     return sorted(vrij, key=lambda p: math.dist(p, vanaf_xy))
 
 
+@arm_motion
 def reset_schijven_naar_start(node, log, bord, game):
     """Brengt alle schijven terug naar een beginplek van hun eigen kleur.
     Een schijf die al op een beginplek van dezelfde kleur staat blijft staan (gelijke kleuren zijn verwisselbaar);
@@ -1131,16 +1163,22 @@ def speel_mens(node, log, bord, game, wit_aan_zet):
             print(f"Op {FILES[van_col]}{van_rij + 1} staat geen {kleur} stuk van jou.")
             continue
 
-        oude_matrix = [rij[:] for rij in bord.matrix]
-        if game.execute_move(van_grc, naar_grc):
-            geslagen = get_captured_squares(oude_matrix, bord.matrix, van_grc, naar_grc)
-            print(f"Geldige zet: {format_sq(van_col, van_rij)} -> {format_sq(naar_col, naar_rij)}")
-            execute_board_move(node, (van_col, van_rij), (naar_col, naar_rij), geslagen)
-            if GA_NAAR_HOME_NA_ZET:
-                ga_naar_home()
-            print("De zet is uitgevoerd op de arm.")
-            return "klaar"
-        print("Ongeldige zet volgens de damregels (let op: slaan is verplicht!). Probeer opnieuw.")
+        try:
+            with motion_context():
+                oude_matrix = [rij[:] for rij in bord.matrix]
+                if not game.execute_move(van_grc, naar_grc):
+                    print("Ongeldige zet volgens de damregels (let op: slaan is verplicht!). Probeer opnieuw.")
+                    continue
+                geslagen = get_captured_squares(oude_matrix, bord.matrix, van_grc, naar_grc)
+                print(f"Geldige zet: {format_sq(van_col, van_rij)} -> {format_sq(naar_col, naar_rij)}")
+                execute_board_move(node, (van_col, van_rij), (naar_col, naar_rij), geslagen)
+                if GA_NAAR_HOME_NA_ZET:
+                    ga_naar_home()
+        except MotionLeaseBusy as error:
+            print(error)
+            continue
+        print("De zet is uitgevoerd op de arm.")
+        return "klaar"
 
 
 def speel_ai(node, bord, game, ai_agent, wit_aan_zet):
@@ -1152,22 +1190,27 @@ def speel_ai(node, bord, game, ai_agent, wit_aan_zet):
         return False
 
     van_grc, naar_grc = ai_zet
-    oude_matrix = [rij[:] for rij in bord.matrix]
-    game.execute_move(van_grc, naar_grc)
-    geslagen = get_captured_squares(oude_matrix, bord.matrix, van_grc, naar_grc)
-
     van_cr = game_to_ros_col_row(*van_grc)
     naar_cr = game_to_ros_col_row(*naar_grc)
     print(f"AI ({kleur}) speelt: {format_sq(*van_cr)} -> {format_sq(*naar_cr)}")
-    execute_board_move(node, van_cr, naar_cr, geslagen)
-    if GA_NAAR_HOME_NA_ZET:
-        ga_naar_home()
+    try:
+        with motion_context():
+            oude_matrix = [rij[:] for rij in bord.matrix]
+            if not game.execute_move(van_grc, naar_grc):
+                raise RuntimeError("AI returned a move rejected by the rules engine")
+            geslagen = get_captured_squares(oude_matrix, bord.matrix, van_grc, naar_grc)
+            execute_board_move(node, van_cr, naar_cr, geslagen)
+            if GA_NAAR_HOME_NA_ZET:
+                ga_naar_home()
+    except MotionLeaseBusy as error:
+        print(error)
+        return False
     print("De zet van de AI is uitgevoerd op de arm.")
     return True
 
 
 def main():
-    global arm
+    global arm, motion_lease
     parser = argparse.ArgumentParser()
     parser.add_argument("--mesh", default=None, help="pad naar dambord_volledig.stl (optioneel)")
     parser.add_argument("--diepte", type=int, default=3, help="zoekdiepte van de AI (standaard 3)")
@@ -1187,6 +1230,7 @@ def main():
 
     rclpy.init()
     node = rclpy.create_node("volledig_bord_3")
+    motion_lease = MotionLeaseClient(node, "sdk")
     log = node.get_logger()
 
     if args.reset:
@@ -1205,16 +1249,17 @@ def main():
             rclpy.shutdown()
             sys.exit(1)
         print(f"Firmware: {arm.version} | assen: {arm.axis}")
-        check("clean_warn", arm.clean_warn())
-        check("clean_error", arm.clean_error())
-        check("motion_enable", arm.motion_enable(enable=True))
-        check("set_mode", arm.set_mode(0))
-        check("set_state", arm.set_state(0))
-        time.sleep(1.0)
-        arm.set_gripper_mode(0)
-        arm.set_gripper_enable(True)
-        arm.set_gripper_speed(GRIPPER_SPEED)
-        arm.set_gripper_position(GRIPPER_OPEN_POS, wait=True)
+        with motion_lease.hold():
+            check("clean_warn", arm.clean_warn())
+            check("clean_error", arm.clean_error())
+            check("motion_enable", arm.motion_enable(enable=True))
+            check("set_mode", arm.set_mode(0))
+            check("set_state", arm.set_state(0))
+            time.sleep(1.0)
+            arm.set_gripper_mode(0)
+            arm.set_gripper_enable(True)
+            arm.set_gripper_speed(GRIPPER_SPEED)
+            arm.set_gripper_position(GRIPPER_OPEN_POS, wait=True)
         print(f"Huidige positie: {arm.get_position()}")
         if ROS_GEWRICHTEN_PUBLICEREN:
             ros_pub = RosJointPublisher(node, arm)

@@ -87,8 +87,9 @@ You can choose the appplications that are launched in the container
 
 1. MoveIt Planner
 2. MoveIt Servo
-3. Empty Container
-4. Attach a shell to a running container
+3. Hybrid Planner + Servo
+4. Empty Container
+5. Attach a shell to a running container
 
 ### 1. MoveIt Planner
 ```
@@ -118,6 +119,35 @@ The computer running Docker must be able to reach the robot over the network.
 ```bash
 ping 192.168.1.237
 ```
+
+### Hybrid Planner + Servo
+
+For applications that need both planned moves and joystick jogging, start the shared hybrid bringup:
+
+```bash
+docker compose build xarm7-ctl
+
+# Simulation
+docker compose run --rm xarm7-ctl hybrid
+
+# Physical xArm
+docker compose run --rm xarm7-ctl hybrid 192.168.1.237
+```
+
+This starts the planner bringup once, adds its MoveIt Servo server to that robot/MoveIt setup, and starts the motion arbiter. The planner and Servo publish through the same xArm trajectory controller. Do not start the separate `planner` and `servo` modes together.
+
+In another shell attached to that same container, run a planner-based checker script and/or the Xbox controller:
+
+```bash
+python3 /home/ubuntu/src/dammen_continue.py
+python3 /home/ubuntu/src/xbox_ctrl.py
+```
+
+If Servo reports that the arm is very close to a singularity and stops, first move the simulated arm to the keypad controller's ready pose. Run `python3 /home/ubuntu/src/keypad_ctrl.py`, wait for the arm to finish moving, then press `q` and start the Xbox controller. The fake arm's initial joint pose can be singular, so jogging may be halted until it is repositioned.
+
+The arbiter grants motion to only one client at a time. Checker scripts hold the lease across a complete move; Xbox Servo holds it while the deadman is held. Hold LB to jog, press A to close the G2 gripper, and press B to open it. Planner-based checker scripts also command the physical gripper when picking and placing pieces. If a motion operation fails unexpectedly, its lease may stay locked rather than allowing a second controller to move an arm whose state is uncertain. Before recovering/restarting the hybrid bringup, verify the arm is stopped. Do not bypass the arbiter with direct trajectory actions, planner services, Servo topics, or SDK commands while another client owns the arm. This software coordination is not a substitute for the robot's emergency stop.
+
+`volledig_bord_3.py` controls the physical arm through the xArm SDK rather than the planner services; it is also lease-gated, but requires a reachable physical robot and should not be used as the simulated-arm example.
 
 ### 2. MoveIt Servo
 ```
@@ -164,14 +194,14 @@ python3 /home/ubuntu/src/keypad_ctrl.py
 
 `q` quits. Releasing a key stops that motion.
 
-### 3. Empty Container
+### 4. Empty Container
 To start a ROS-configured Bash shell in a **new** container:
 
 ```bash
 docker compose run --rm xarm7-ctl bash
 ```
 
-### 4. Attach shell to running container
+### 5. Attach shell to running container
 You can also open a new shell in an **already running** container:
 
 ```bash

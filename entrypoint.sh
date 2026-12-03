@@ -21,7 +21,8 @@ case "${1:-planner}" in
             exec ros2 launch xarm_planner xarm7_planner_realmove.launch.py \
                 robot_ip:="$2"
         fi
-        exec ros2 launch xarm_planner xarm7_planner_fake.launch.py add_gripper:=true gripper_version:=G2 add_gripper:=true gripper_version:=G2
+        exec ros2 launch xarm_planner xarm7_planner_fake.launch.py \
+            add_gripper:=true gripper_version:=G2
         ;;
 
     servo)
@@ -30,6 +31,16 @@ case "${1:-planner}" in
                 dof:=7 robot_ip:="$2"
         fi
         exec ros2 launch xarm_moveit_servo xarm_moveit_servo_fake.launch.py dof:=7
+        ;;
+
+    hybrid)
+        shift
+        if [ -n "${1:-}" ] && [[ "$1" != *=* && "$1" != -* ]]; then
+            robot_ip="$1"
+            shift
+            set -- "robot_ip:=$robot_ip" "$@"
+        fi
+        exec ros2 launch /home/ubuntu/src/xarm7_hybrid.launch.py "$@"
         ;;
 
     *)

@@ -16,6 +16,7 @@ services:
       - MESA_GL_VERSION_OVERRIDE=3.3
       - ROS_DOMAIN_ID=42
       - ROS_LOCALHOST_ONLY=1
+      - PYTHONPATH=/home/ubuntu/src
     volumes:
       - /tmp/.X11-unix:/tmp/.X11-unix:rw
       - /mnt/wslg:/mnt/wslg

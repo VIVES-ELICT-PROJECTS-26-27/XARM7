@@ -13,11 +13,20 @@ from geometry_msgs.msg import TwistStamped
 from rclpy.node import Node
 from std_srvs.srv import Trigger
 
+from gripper_control import (
+    GRIPPER_CLOSED_POSITION,
+    GRIPPER_OPEN_POSITION,
+    command_gripper,
+)
+from motion_arbiter import MotionLeaseClient
+
 
 class XboxController(Node):
     RATE = 30.0
     DEADZONE = 0.12
     ENABLE_BUTTON = 4  # Left bumper; must be held to move.
+    GRIPPER_CLOSE_BUTTON = 0  # A
+    GRIPPER_OPEN_BUTTON = 1  # B
     AXIS_LEFT_X = 0
     AXIS_LEFT_Y = 1
     AXIS_LEFT_TRIGGER = 2
@@ -38,6 +47,8 @@ class XboxController(Node):
         self._axes = {}
         self._enabled = False
         self._servo_active = False
+        self._retain_lease = False
+        self._lease = MotionLeaseClient(self, "xbox")
         self._publisher = self.create_publisher(TwistStamped, self.TWIST_TOPIC, 10)
 
     def run(self):
@@ -47,11 +58,10 @@ class XboxController(Node):
                 "Check that xpad is connected and /dev/input is mounted."
             )
 
-        self._stop_servo()
         period = 1.0 / self.RATE
         print(
             f"Reading {self._device}. Hold left bumper (LB) to enable motion; "
-            "release it to stop. Press Ctrl+C to quit."
+            "press A to close and B to open the gripper. Press Ctrl+C to quit."
         )
         try:
             with open(self._device, "rb", buffering=0) as joystick:
@@ -64,6 +74,13 @@ class XboxController(Node):
             self._publish((0.0, 0.0, 0.0), (0.0, 0.0, 0.0))
             if self._servo_active:
                 self._stop_servo()
+            if self._lease.held and not self._retain_lease:
+                self._lease.release()
+            elif self._lease.held:
+                self.get_logger().critical(
+                    "Xbox lease retained after an uncertain gripper command; "
+                    "verify the arm is stopped before recovering the arbiter."
+                )
 
     def _read_events(self, joystick):
         while select.select([joystick], [], [], 0)[0]:
@@ -74,16 +91,36 @@ class XboxController(Node):
             event_type &= ~0x80  # Ignore the initial-state flag.
             if event_type == 0x02:
                 self._axes[number] = max(-1.0, min(1.0, value / 32767.0))
-            elif event_type == 0x01 and number == self.ENABLE_BUTTON:
-                if value == 1 and not self._enabled:
-                    self._start_servo()
-                    self._enabled = True
-                    print("Deadman held: motion enabled")
-                elif value == 0 and self._enabled:
-                    self._enabled = False
-                    print("Deadman released: stopping")
-                    self._publish((0.0, 0.0, 0.0), (0.0, 0.0, 0.0))
-                    self._stop_servo()
+            elif event_type == 0x01:
+                if number == self.ENABLE_BUTTON:
+                    if value == 1 and not self._enabled:
+                        if not self._lease.acquire():
+                            self.get_logger().warning(
+                                "Arm is busy; Xbox motion was not enabled."
+                            )
+                            continue
+                        self._servo_active = True
+                        self._start_servo()
+                        self._enabled = True
+                        print("Deadman held: motion enabled")
+                    elif value == 0 and self._enabled:
+                        self._enabled = False
+                        print("Deadman released: stopping")
+                        self._publish((0.0, 0.0, 0.0), (0.0, 0.0, 0.0))
+                        self._stop_servo()
+                        self._lease.release()
+                elif value == 1 and self._enabled:
+                    if number == self.GRIPPER_CLOSE_BUTTON:
+                        self._move_gripper(GRIPPER_CLOSED_POSITION)
+                    elif number == self.GRIPPER_OPEN_BUTTON:
+                        self._move_gripper(GRIPPER_OPEN_POSITION)
+
+    def _move_gripper(self, position):
+        try:
+            command_gripper(self, position)
+        except (RuntimeError, TimeoutError):
+            self._retain_lease = True
+            raise
 
     @classmethod
     def _axis(cls, axes, number, invert=False):

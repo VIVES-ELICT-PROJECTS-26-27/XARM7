@@ -38,6 +38,13 @@ from sensor_msgs.msg import JointState
 from shape_msgs.msg import Mesh, MeshTriangle, SolidPrimitive
 from xarm_msgs.srv import PlanSingleStraight, PlanPose, PlanJoint, PlanExec
 
+from gripper_control import (
+    GRIPPER_CLOSED_POSITION,
+    GRIPPER_OPEN_POSITION,
+    command_gripper,
+)
+from motion_arbiter import motion_lease_for
+
 WORLD_FRAME = "world"  # frame van de planning scene
 
 # =====================================================================================
@@ -549,15 +556,17 @@ def make_pose(x, y, z):
 
 
 def plan_and_execute(node, plan_client, request, execute_client):
-    future = plan_client.call_async(request)
-    rclpy.spin_until_future_complete(node, future)
-    if future.result() is None or not future.result().success:
-        return False
-    exec_req = PlanExec.Request()
-    exec_req.wait = True
-    future = execute_client.call_async(exec_req)
-    rclpy.spin_until_future_complete(node, future)
-    return future.result() is not None
+    with motion_lease_for(node, "checkers").hold():
+        future = plan_client.call_async(request)
+        rclpy.spin_until_future_complete(node, future)
+        if future.result() is None or not future.result().success:
+            return False
+        exec_req = PlanExec.Request()
+        exec_req.wait = True
+        future = execute_client.call_async(exec_req)
+        rclpy.spin_until_future_complete(node, future)
+        result = future.result()
+        return result is not None and result.success
 
 
 def straight_to(node, straight, execute, pose):
@@ -769,6 +778,8 @@ def verplaats(node, log, straight, pose_plan, execute, van_vak, van_x, van_y,
     log.info(f"Voorwerp '{BOX_ID}': x={x:.3f}, y={y:.3f}, bovenkant z={top_z:.3f} "
              f"-> doel z={pak_z:.3f}")
 
+    command_gripper(node, GRIPPER_OPEN_POSITION)
+
     # 2. Naar het voorwerp (vanuit elke startpositie)
     log.info("Naar het voorwerp...")
     if not go_to(node, log, straight, pose_plan, execute, x, y, pak_z):
@@ -776,7 +787,8 @@ def verplaats(node, log, straight, pose_plan, execute, van_vak, van_x, van_y,
         return None
     log.info("Arm staat bij het voorwerp.")
 
-    # 3. Pas nu attachen
+    # 3. Grijp het fysieke stuk en attach daarna het scene-object.
+    command_gripper(node, GRIPPER_CLOSED_POSITION)
     if not attach_box(node, prim, hoogte):
         log.error("Attach mislukt: voorwerp niet als geattacht gevonden in de planning scene.")
         return False
@@ -804,6 +816,8 @@ def verplaats(node, log, straight, pose_plan, execute, van_vak, van_x, van_y,
         log.error("Recht omlaag zakken mislukt. Voorwerp blijft geattacht.")
         return False
     log.info("Arm staat op de eindpositie.")
+
+    command_gripper(node, GRIPPER_OPEN_POSITION)
 
     # 5. Detachen en op het vak (zelfde z als eerst) in de wereld zetten
     if not detach_and_place(node, prim, eind_x, eind_y, midden_z):
@@ -947,11 +961,11 @@ def main():
         # START: alle schijven terug naar hun beginvak, daarna naar home
         if zet == START:
             log.info("START: alle schijven terug naar hun beginvak...")
-            if not zet_terug(node, log, straight, pose_plan, execute):
+            with motion_lease_for(node, "checkers").hold():
+                reset_ok = zet_terug(node, log, straight, pose_plan, execute)
+                home_ok = reset_ok and ga_naar_home(node, log, execute)
+            if not reset_ok or not home_ok:
                 log.error("Fout: gestopt zonder op te ruimen (controleer de scene).")
-                rclpy.shutdown()
-                return
-            if not ga_naar_home(node, log, execute):
                 rclpy.shutdown()
                 return
             continue
@@ -965,16 +979,15 @@ def main():
             log.warn(f"Zet {van_vak} -> {vak} niet mogelijk: {reden} Kies een andere zet.")
             continue
 
-        resultaat = verplaats(node, log, straight, pose_plan, execute,
-                              van_vak, van_x, van_y, vak, eind_x, eind_y)
-        if resultaat is False:   # echte fout: de schijf kan nog vastzitten
+        with motion_lease_for(node, "checkers").hold():
+            resultaat = verplaats(node, log, straight, pose_plan, execute,
+                                  van_vak, van_x, van_y, vak, eind_x, eind_y)
+            if resultaat is None:
+                log.warn(f"Zet {van_vak} -> {vak} niet uitgevoerd. Kies een andere zet.")
+            # Na elke zet terug naar de home-positie
+            home_ok = resultaat is False or ga_naar_home(node, log, execute)
+        if resultaat is False or not home_ok:
             log.error("Fout: gestopt zonder op te ruimen (controleer de scene).")
-            rclpy.shutdown()
-            return
-        if resultaat is None:
-            log.warn(f"Zet {van_vak} -> {vak} niet uitgevoerd. Kies een andere zet.")
-        # Na elke zet terug naar de home-positie
-        if not ga_naar_home(node, log, execute):
             rclpy.shutdown()
             return
 

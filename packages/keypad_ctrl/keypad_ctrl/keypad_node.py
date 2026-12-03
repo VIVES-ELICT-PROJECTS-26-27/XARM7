@@ -18,6 +18,8 @@ from rclpy.node import Node
 from std_srvs.srv import Trigger
 from trajectory_msgs.msg import JointTrajectoryPoint
 
+from motion_arbiter import MotionLeaseClient
+
 
 class Terminal:
     """Read individual keys from the controlling terminal."""
@@ -58,6 +60,7 @@ class KeypadController(Node):
         self.declare_parameter("command_frame", "link_base")
         self.declare_parameter("twist_topic", "/servo_server/delta_twist_cmds")
         self.declare_parameter("start_service", "/servo_server/start_servo")
+        self.declare_parameter("stop_service", "/servo_server/stop_servo")
         self.declare_parameter("controller_manager", "/controller_manager/list_hardware_components")
         self.declare_parameter("trajectory_action", "/xarm7_traj_controller/follow_joint_trajectory")
         self.declare_parameter("joint_names", [f"joint{number}" for number in range(1, 8)])
@@ -68,6 +71,7 @@ class KeypadController(Node):
         self._hold_time = self.get_parameter("hold_time").value
         self._command_frame = self.get_parameter("command_frame").value
         self._start_service = self.get_parameter("start_service").value
+        self._stop_service = self.get_parameter("stop_service").value
         self._controller_manager = self.get_parameter("controller_manager").value
         self._trajectory_action = self.get_parameter("trajectory_action").value
         self._joint_names = list(self.get_parameter("joint_names").value)
@@ -77,11 +81,13 @@ class KeypadController(Node):
         self._publisher = self.create_publisher(TwistStamped, twist_topic, 10)
         self._motion = (0.0, 0.0, 0.0)
         self._motion_until = 0.0
+        self._servo_active = False
+        self._lease = MotionLeaseClient(self, "keypad")
 
     def run(self):
         if self._is_simulation():
-            self._move_to_ready_position()
-        self._start_servo()
+            with self._lease.hold():
+                self._move_to_ready_position()
         print("8/2 forward/back  4/6 left/right  -/+= up/down  q quits")
 
         period = 1.0 / self._publish_rate
@@ -94,6 +100,10 @@ class KeypadController(Node):
             pass
         finally:
             self._publish((0.0, 0.0, 0.0))
+            if self._servo_active:
+                self._stop_servo()
+            if self._lease.held:
+                self._lease.release()
 
     def _is_simulation(self):
         client = self.create_client(ListHardwareComponents, self._controller_manager)
@@ -124,26 +134,51 @@ class KeypadController(Node):
             raise RuntimeError("failed to reach the ready position")
 
     def _start_servo(self):
-        client = self.create_client(Trigger, self._start_service)
+        self._call_servo_service(self._start_service, "start")
+
+    def _stop_servo(self):
+        self._call_servo_service(self._stop_service, "stop")
+        self._servo_active = False
+
+    def _call_servo_service(self, service_name, action):
+        client = self.create_client(Trigger, service_name)
         if not client.wait_for_service(timeout_sec=15.0):
-            raise RuntimeError(f"service {self._start_service} is unavailable")
+            raise RuntimeError(f"service {service_name} is unavailable")
 
         future = client.call_async(Trigger.Request())
-        rclpy.spin_until_future_complete(self, future)
+        rclpy.spin_until_future_complete(self, future, timeout_sec=15.0)
+        if not future.done():
+            raise TimeoutError(f"timed out calling {service_name}")
         response = future.result()
-        if not response.success:
-            raise RuntimeError(response.message or "MoveIt Servo failed to start")
+        if response is None or not response.success:
+            message = response.message if response else ""
+            raise RuntimeError(message or f"MoveIt Servo failed to {action}")
 
     def _handle_key(self, key):
         if key in ("q", "Q", "\x1b"):
             raise KeyboardInterrupt
         if key in self.KEYS:
+            if not self._lease.held:
+                if not self._lease.acquire():
+                    self.get_logger().warning(
+                        "Arm is busy; keypad motion was not enabled."
+                    )
+                    return
+                self._servo_active = True
+                self._start_servo()
             self._motion = self.KEYS[key]
             self._motion_until = time.monotonic() + self._hold_time
 
     def _publish_motion(self):
-        motion = self._motion if time.monotonic() < self._motion_until else (0.0, 0.0, 0.0)
-        self._publish(tuple(axis * self._linear_speed for axis in motion))
+        if time.monotonic() < self._motion_until:
+            self._publish(tuple(axis * self._linear_speed for axis in self._motion))
+            return
+
+        self._motion = (0.0, 0.0, 0.0)
+        self._publish((0.0, 0.0, 0.0))
+        if self._servo_active:
+            self._stop_servo()
+            self._lease.release()
 
     def _publish(self, velocity):
         message = TwistStamped()

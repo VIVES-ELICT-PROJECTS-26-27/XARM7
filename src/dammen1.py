@@ -29,6 +29,13 @@ from sensor_msgs.msg import JointState
 from shape_msgs.msg import SolidPrimitive
 from xarm_msgs.srv import PlanSingleStraight, PlanPose, PlanJoint, PlanExec
 
+from gripper_control import (
+    GRIPPER_CLOSED_POSITION,
+    GRIPPER_OPEN_POSITION,
+    command_gripper,
+)
+from motion_arbiter import motion_lease_for
+
 BOX_ID = "Cylinder_0"       # naam van het object in RViz (box of cilinder), bv. "Cylinder_0"
 CLEARANCE = 0.002      # afstand boven de bovenkant van de box (m)
 APPROACH_EXTRA = 0.15  # tussenpunt ligt zoveel hoger dan het doel (m)
@@ -156,15 +163,17 @@ def make_pose(x, y, z):
 
 
 def plan_and_execute(node, plan_client, request, execute_client):
-    future = plan_client.call_async(request)
-    rclpy.spin_until_future_complete(node, future)
-    if future.result() is None or not future.result().success:
-        return False
-    exec_req = PlanExec.Request()
-    exec_req.wait = True
-    future = execute_client.call_async(exec_req)
-    rclpy.spin_until_future_complete(node, future)
-    return future.result() is not None
+    with motion_lease_for(node, "checkers").hold():
+        future = plan_client.call_async(request)
+        rclpy.spin_until_future_complete(node, future)
+        if future.result() is None or not future.result().success:
+            return False
+        exec_req = PlanExec.Request()
+        exec_req.wait = True
+        future = execute_client.call_async(exec_req)
+        rclpy.spin_until_future_complete(node, future)
+        result = future.result()
+        return result is not None and result.success
 
 
 def straight_to(node, straight, execute, pose):
@@ -322,6 +331,8 @@ def main():
     box_z = top_z - height / 2.0   # huidige z van het box-middelpunt
     log.info(f"Box '{BOX_ID}': x={x:.3f}, y={y:.3f}, bovenkant z={top_z:.3f} -> doel z={pick_z:.3f}")
 
+    command_gripper(node, GRIPPER_OPEN_POSITION)
+
     straight = node.create_client(PlanSingleStraight, "/xarm_straight_plan")
     pose_plan = node.create_client(PlanPose, "/xarm_pose_plan")
     execute = node.create_client(PlanExec, "/xarm_exec_plan")
@@ -337,7 +348,8 @@ def main():
         return
     log.info("Arm staat bij de box.")
 
-    # 3. Pas nu attachen
+    # 3. Grijp de fysieke box en attach daarna het scene-object.
+    command_gripper(node, GRIPPER_CLOSED_POSITION)
     if not attach_box(node, prim, height):
         log.error("Attach mislukt: box niet als geattacht gevonden in de planning scene.")
         rclpy.shutdown()
@@ -357,6 +369,8 @@ def main():
             rclpy.shutdown()
             return
     log.info("Arm staat op de eindpositie.")
+
+    command_gripper(node, GRIPPER_OPEN_POSITION)
 
     # 5. Box detachen en op de eindpositie (zelfde z als eerst (0.01)) in de wereld zetten
     if not detach_and_place(node, prim, end_x, end_y, box_z):
