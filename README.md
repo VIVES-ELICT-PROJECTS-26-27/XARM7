@@ -55,7 +55,48 @@ Create your own scripts in the `src` directory. Launch a container with the Move
 The following example scripts are already present:
 * `keypad_ctrl.py` a controller that takes numeric keypad controls and moves the robot. (requires MoveIt servo)
 * `simple_move.py` a simple script that moves the robot to a predefined position. (requires MoveIt Path Planner)
+* `simple_move_velocity.py` the same move with configurable velocity scaling. (requires MoveIt Path Planner)
 * `spawn_cube.py` a script that spawns a marker object into rviz. (Useful for simulations with objects)
+
+### Configuring straight-line speed
+
+`simple_move.py` continues to work unchanged. To choose a speed in Python, run
+`src/simple_move_velocity.py` and edit its `VELOCITY_SCALE` constant (default
+`0.05`). Values must be floating-point numbers in `(0, 1]`: `0.05` means 5% of
+the configured joint velocity limits, not a fixed TCP speed in m/s.
+
+The Docker build applies the documented vendor patch in
+[`patches/xarm-planner-velocity-scale.patch`](patches/xarm-planner-velocity-scale.patch)
+and rebuilds only `xarm_planner`. It preserves both ROS nodes, the
+`PlanSingleStraight` service definition, the existing C++ planning overload,
+and the acceleration scaling of `0.1`. The planner starts with the existing
+velocity scaling of `0.3`. Rebuild the image after updating this patch:
+
+```bash
+docker compose build xarm7-ctl
+```
+
+Start a new planner container using the rebuilt image, then run this in an
+attached shell with ROS sourced:
+
+```bash
+python3 /home/ubuntu/src/simple_move_velocity.py
+```
+
+You can also configure speed externally and use the original script:
+
+```bash
+ros2 param set /xarm_planner_node velocity_scale 0.05
+python3 /home/ubuntu/src/simple_move.py
+```
+
+`velocity_scale` is a shared planner parameter: it affects subsequent
+straight-line planning requests until changed or the planner restarts.
+Changing it does not retime an already computed trajectory. Joint and pose
+planning retain their previous scaling because the patch restores MoveIt's
+internal scaling after each Cartesian planning call, including on failure.
+This requires a MoveIt version that forwards Cartesian velocity scaling;
+the current Humble image uses MoveIt 2.5.10.
 
 ### Optional: Add your own ROS packages
 You can create or import your own packages in the `packages/` directory. These packages will be built inside `overlay_ws` in the docker container. Build them inside the container on initial use and afterwards every time you add a new package. The result is kept for the next container:
