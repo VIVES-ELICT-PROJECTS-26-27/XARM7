@@ -22,7 +22,8 @@ Opties:   --spelers N        1 = jij tegen de AI, 2 = twee personen, 3 = AI tege
           --diepte N         zoekdiepte van de AI (standaard 3)
           --snelheid X       snelheidsfactor van de rechte lijnen, tussen 0 en 1 (standaard 0.05)
           --mesh PAD         eigen pad naar dambord_volledig.stl
-          --zonder-gripper   de gripper-service niet gebruiken (alleen attach in de scene)
+          --gripper-via X    actie (standaard: GripperCommand-actie) of planner (/xarm_gripper_joint_plan)
+          --zonder-gripper   de gripper niet gebruiken (alleen attach in de scene)
           --tip              eerst controleren of de planner de flens of de vingertoppen volgt
           --reset            alleen het bord en alle dammen uit de scene verwijderen en stoppen
 Nodig: pip install pydraughts (module 'draughts').
@@ -51,7 +52,9 @@ from moveit_msgs.msg import (
     PlanningSceneComponents,
 )
 from moveit_msgs.srv import ApplyPlanningScene, GetPlanningScene
+from control_msgs.action import GripperCommand
 from rcl_interfaces.srv import SetParameters
+from rclpy.action import ActionClient
 from rclpy.parameter import Parameter
 from rclpy.time import Time
 from shape_msgs.msg import Mesh, MeshTriangle, SolidPrimitive
@@ -106,8 +109,8 @@ TWEEDE_20_KLEUR = ZWART
 # Middelpunten van twee hoekvakken. Het bord is 180 graden gedraaid ten opzichte van dammen_totaal.py:
 # A1 ligt achteraan (ver van de robot, -Y-kant), J10 vooraan (bij de robot, +Y-kant).
 # Pas deze twee punten aan om het hele bord te verschuiven of te schalen.
-A1_MM = (602.5, -202.5)
-J10_MM = (210.0, 196.0)
+A1_MM = (601.0, -197.0)     # gemeten met tf2_echo link_base link_tcp (vingertoppen boven A1)
+J10_MM = (215.0, 194.0)     # gemeten met tf2_echo link_base link_tcp (vingertoppen boven J10)
 LETTERS_ALONG_Y = True     # letters (A..J) lopen langs de Y-as, cijfers (1..10) langs de X-as
 GLOBAL_OFFSET_X_MM = 0.0   # extra verschuiving van alle vakken (mm), bv. -15 = 1,5 cm naar de robot toe
 GLOBAL_OFFSET_Y_MM = 0.0
@@ -135,6 +138,11 @@ HOME_TOLERANTIE = 0.005
 GRIPPER_LENGTE = 0.172
 BASIS_FRAME = "link_base"
 TRAVEL_Y = None
+# Hoogtecorrectie (m): alle doelen van de vingertoppen worden zoveel hoger naar de planner gestuurd dan het
+# model van het bord (bovenkant schijf = 25 mm) aangeeft. Gemeten: grijpen gebeurt op z = 36 mm in link_base,
+# terwijl het model 5 mm uitrekent -> 0,031 m. Alleen de armbewegingen schuiven mee, de scene in RViz niet.
+# Bij 0.0 geldt het model zoals het is. Meer grip? Verlaag dit; te laag? Verhoog dit (bv. 0.035).
+Z_CORRECTIE = 0.031
 OPTILLEN = 0.045       # de schijf wordt zoveel opgetild tijdens het verplaatsen (m); bepaalt ook de home-hoogte
 GRIJP_DIEPTE = 0.022   # de arm zakt zoveel (m) onder de bovenkant van de schijf
 RESET_EXTRA_PAK_DIEPTE = 0.005   # bij het terugzetten (s) 0,5 cm dieper grijpen
@@ -150,6 +158,19 @@ GRIPPER_DICHT = 28.5
 GRIPPER_OPEN = 800.0
 GRIPPER_SNELHEID = 3000.0
 GRIPPER_WACHT_SEC = 0.5
+# De ROS-gripper wordt aangestuurd via de GripperCommand-actie van de controller (positie = drive_joint in rad).
+# drive_joint: 0 = helemaal open, 0.85 = helemaal dicht. SDK-waarde 800 -> ~0.05 rad, 28.5 -> ~0.82 rad.
+GRIPPER_ACTIE = "/xarm_gripper/gripper_action"
+GRIPPER_VIA = "actie"               # "actie" = GripperCommand-actie (werkt op de echte arm, getest met ros2 action send_goal),
+                                    # "planner" = /xarm_gripper_joint_plan + /xarm_gripper_exec_plan (meldt succes, maar de
+                                    # echte gripper bewoog er niet mee)
+GRIPPER_PLAN_SERVICE = "/xarm_gripper_joint_plan"
+GRIPPER_EXEC_SERVICE = "/xarm_gripper_exec_plan"
+GRIPPER_PLAN_TIMEOUT_SEC = 15.0
+GRIPPER_JOINT_MAX = 0.85            # rad bij helemaal dicht (SDK-waarde 0)
+GRIPPER_SDK_MAX = 850.0             # SDK-waarde bij helemaal open
+GRIPPER_MAX_KRACHT = 0.0            # max_effort in het doel; 0 = standaard van de controller
+GRIPPER_ACTIE_TIMEOUT_SEC = 5.0     # een dichte gripper om een schijf blijft stilstaan: niet langer wachten
 
 # --- Snelheid van de rechte lijnen (planner-parameter 'velocity_scale', zie simple_move_velocity.py) ---
 # Een deel van de gewrichtssnelheidslimieten, in (0, 1]. 0.05 = langzaam; te hoog geeft fout C60 op de echte arm.
@@ -839,25 +860,33 @@ def get_box(node):
 
 
 def make_pose(x, y, z):
+    """Doelpose voor de planner; z is in modelhoogte, Z_CORRECTIE tilt hem naar de echte hoogte."""
     pose = Pose()
     pose.position.x = x
     pose.position.y = y
-    pose.position.z = z
+    pose.position.z = z + Z_CORRECTIE
     pose.orientation.x = 1.0   # tool naar beneden
     pose.orientation.w = 0.0
     return pose
 
 
 def plan_and_execute(node, plan_client, request, execute_client):
+    """Plant en voert uit. Meldt apart of het PLANNEN of het UITVOEREN mislukte."""
+    log = node.get_logger()
     future = plan_client.call_async(request)
     rclpy.spin_until_future_complete(node, future)
     if future.result() is None or not future.result().success:
+        log.warn("PLANNEN mislukt (geen pad gevonden: buiten bereik, botsing of ongeldige startstand).")
         return False
     exec_req = PlanExec.Request()
     exec_req.wait = True
     future = execute_client.call_async(exec_req)
     rclpy.spin_until_future_complete(node, future)
-    return future.result() is not None and getattr(future.result(), "success", True)
+    if future.result() is None or not getattr(future.result(), "success", True):
+        log.warn("UITVOEREN mislukt (plan is gelukt, maar de arm voerde het niet uit: controleer "
+                 "/xarm/robot_states op mode 1, state 0 of 2 en err 0, en de controller).")
+        return False
+    return True
 
 
 def zet_snelheid(node, log, schaal):
@@ -1072,7 +1101,7 @@ def huidige_tcp(node, timeout=2.0):
         rclpy.spin_once(node, timeout_sec=0.1)
         try:
             t = _TF_BUFFER.lookup_transform(BASIS_FRAME, "link_tcp", Time()).transform.translation
-            return t.x, t.y, t.z
+            return t.x, t.y, t.z - Z_CORRECTIE   # terug naar modelhoogte (zoals make_pose ze gebruikt)
         except Exception:
             pass
     return None
@@ -1155,6 +1184,7 @@ def bepaal_tip(node, log, pose_plan, execute):
         log.warn(f"TF niet gelezen: TCP_OFFSET blijft {TCP_OFFSET:.3f} m.")
         return False
 
+    test_z += Z_CORRECTIE   # make_pose heeft de correctie al toegevoegd aan het doel
     log.info(f"Testpunt z={test_z:.3f}: link_tcp z={z_tcp:.3f}, link_eef z={z_eef:.3f}")
     if abs(z_tcp - test_z) < 0.01:
         TCP_OFFSET = 0.0
@@ -1175,7 +1205,7 @@ def bepaal_tip(node, log, pose_plan, execute):
 # Gripper (G2) via een ROS-service van de xArm-driver
 # =====================================================================================
 
-GRIPPER = {"client": None, "velden": None, "naam": None}
+GRIPPER = {"client": None, "velden": None, "naam": None, "actie": None, "planner": None}
 
 
 def _vul_verzoek(verzoek, waarden):
@@ -1214,8 +1244,36 @@ def _zoek_service(node, eindigt_op):
     return None
 
 
+def ros_actienamen(node):
+    """Lijst van (actienaam, types) die op dit moment in ROS bestaan."""
+    try:
+        from rclpy.action import get_action_names_and_types
+        return get_action_names_and_types(node)
+    except Exception:
+        return []
+
+
 def gripper_voorbereiden(node, log):
-    """Zoekt de gripper-service van de xArm-driver en zet de gripper aan. True als er een service is."""
+    """Zoekt de gripper: eerst de GripperCommand-actie van de controller, anders een service van de xArm-driver.
+    True als er een gripper gevonden is."""
+    if GRIPPER_VIA == "planner":
+        plan_client = node.create_client(PlanJoint, GRIPPER_PLAN_SERVICE)
+        exec_client = node.create_client(PlanExec, GRIPPER_EXEC_SERVICE)
+        if plan_client.wait_for_service(timeout_sec=3.0) and exec_client.wait_for_service(timeout_sec=3.0):
+            GRIPPER["planner"] = (plan_client, exec_client)
+            log.info(f"Gripper via MoveIt: {GRIPPER_PLAN_SERVICE} + {GRIPPER_EXEC_SERVICE}")
+            gripper_naar(node, log, GRIPPER_OPEN)
+            return True
+        log.warn(f"{GRIPPER_PLAN_SERVICE} / {GRIPPER_EXEC_SERVICE} niet gevonden: ik probeer de gripper-actie.")
+    client = ActionClient(node, GripperCommand, GRIPPER_ACTIE)
+    if client.wait_for_server(timeout_sec=3.0):
+        GRIPPER["actie"] = client
+        log.info(f"Gripper-actie: {GRIPPER_ACTIE}")
+        gripper_naar(node, log, GRIPPER_OPEN)
+        return True
+    gripper_acties = [n for n, _ in ros_actienamen(node) if "grip" in n.lower()]
+    log.warn(f"Gripper-actie {GRIPPER_ACTIE} niet gevonden (acties met 'grip': {gripper_acties or 'geen'}); "
+             "ik probeer een gripper-service.")
     gevonden = _zoek_service(node, "gripper_move") or _zoek_service(node, "set_gripper_position")
     if gevonden is None:
         gripper_namen = [n for n, _ in node.get_service_names_and_types() if "grip" in n.lower()]
@@ -1237,8 +1295,63 @@ def gripper_voorbereiden(node, log):
     return True
 
 
+def gripper_via_planner(node, log, positie):
+    """Beweegt de gripper puur met MoveIt: een gewrichtsplan voor drive_joint en dan uitvoeren.
+    Een gripper die om een schijf sluit blijft stilstaan voor hij zijn doel bereikt; MoveIt meldt dan
+    dat de uitvoering niet geheel gelukt is. Bij DICHT is dat normaal en telt het als gelukt."""
+    plan_client, exec_client = GRIPPER["planner"]
+    rad = GRIPPER_JOINT_MAX * (1.0 - float(positie) / GRIPPER_SDK_MAX)
+    rad = min(max(rad, 0.0), GRIPPER_JOINT_MAX)
+    sluiten = float(positie) < GRIPPER_SDK_MAX / 2.0
+    verzoek = PlanJoint.Request()
+    verzoek.target = [float(rad)]
+    toekomst = plan_client.call_async(verzoek)
+    rclpy.spin_until_future_complete(node, toekomst, timeout_sec=GRIPPER_PLAN_TIMEOUT_SEC)
+    if toekomst.result() is None or not toekomst.result().success:
+        log.warn(f"Gripper PLANNEN mislukt (drive_joint -> {rad:.2f} rad). Staat de schijf tegen de vingers "
+                 "zonder dat hij geattacht is, of staat de gripper al in botsing?")
+        return False
+    uitvoer = PlanExec.Request()
+    uitvoer.wait = True
+    toekomst = exec_client.call_async(uitvoer)
+    rclpy.spin_until_future_complete(node, toekomst, timeout_sec=GRIPPER_PLAN_TIMEOUT_SEC)
+    time.sleep(GRIPPER_WACHT_SEC)
+    gelukt = toekomst.result() is not None and getattr(toekomst.result(), "success", True)
+    if not gelukt:
+        if sluiten:
+            log.info("Gripper sloot niet tot het doel (er zit waarschijnlijk een schijf tussen): dat is goed.")
+            return True
+        log.warn("Gripper UITVOEREN mislukt (controller actief? arm op mode 1, err 0?).")
+        return False
+    return True
+
+
+def gripper_via_actie(node, log, positie):
+    """Stuurt de gripper met de GripperCommand-actie. Een gripper die om een schijf dicht gaat blijft stilstaan
+    voordat hij zijn doel bereikt: dat telt als gelukt zolang het doel is geaccepteerd."""
+    rad = GRIPPER_JOINT_MAX * (1.0 - float(positie) / GRIPPER_SDK_MAX)
+    rad = min(max(rad, 0.0), GRIPPER_JOINT_MAX)
+    doel = GripperCommand.Goal()
+    doel.command.position = float(rad)
+    doel.command.max_effort = float(GRIPPER_MAX_KRACHT)
+    toekomst = GRIPPER["actie"].send_goal_async(doel)
+    rclpy.spin_until_future_complete(node, toekomst, timeout_sec=GRIPPER_ACTIE_TIMEOUT_SEC)
+    greep = toekomst.result()
+    if greep is None or not greep.accepted:
+        log.error("Gripper-actie niet geaccepteerd (controller niet actief?).")
+        return False
+    uitkomst = greep.get_result_async()
+    rclpy.spin_until_future_complete(node, uitkomst, timeout_sec=GRIPPER_ACTIE_TIMEOUT_SEC)
+    time.sleep(GRIPPER_WACHT_SEC)
+    return True
+
+
 def gripper_naar(node, log, positie):
-    """Gripper naar 'positie' (SDK-waarde: GRIPPER_DICHT of GRIPPER_OPEN). Doet niets zonder gripper-service."""
+    """Gripper naar 'positie' (SDK-waarde: GRIPPER_DICHT of GRIPPER_OPEN). Doet niets zonder gripper."""
+    if GRIPPER.get("planner") is not None:
+        return gripper_via_planner(node, log, positie)
+    if GRIPPER.get("actie") is not None:
+        return gripper_via_actie(node, log, positie)
     if GRIPPER.get("naam") is None:
         return True
     antwoord = _roep_service_aan(node, GRIPPER["naam"], GRIPPER["type"],
@@ -1308,11 +1421,14 @@ def verplaats_schijf(node, log, naam, doel_x, doel_y, doel_laag=0, extra_pak_die
         log.warn("Recht omlaag naar de schijf mislukt (te diep? verlaag GRIJP_DIEPTE); niets vastgemaakt.")
         return None
 
-    # Gripper dicht en pas dan attachen in de scene
-    gripper_naar(node, log, GRIPPER_DICHT)
+    # Eerst de schijf in de scene aan de gripper hangen (dan botst hij niet met de vingers), dan de gripper dicht
     if not attach_box(node, prim, hoogte):
         log.error("Attach mislukt: voorwerp niet als geattacht gevonden in de planning scene.")
+        return False
+    if not gripper_naar(node, log, GRIPPER_DICHT):
+        log.error("Gripper dicht mislukt: schijf weer losmaken in de scene en doorgaan zonder zet.")
         gripper_naar(node, log, GRIPPER_OPEN)
+        detach_and_place(node, prim, x, y, midden_z)
         return False
 
     # Optillen, rechte lijn naar het doel, zakken
@@ -1685,6 +1801,7 @@ def speel_ai(node, log, bord, game, ai_agent, wit_aan_zet):
 # =====================================================================================
 
 def main():
+    global GRIPPER_VIA
     parser = argparse.ArgumentParser()
     parser.add_argument("--mesh", default=None, help="pad naar dambord_volledig.stl (optioneel)")
     parser.add_argument("--diepte", type=int, default=3, help="zoekdiepte van de AI (standaard 3)")
@@ -1692,6 +1809,8 @@ def main():
                         help="1 = jij tegen de AI, 2 = twee personen, 3 = AI tegen AI (anders wordt het gevraagd)")
     parser.add_argument("--snelheid", type=float, default=SNELHEID_SCHAAL,
                         help="snelheidsfactor van de rechte lijnen, tussen 0 en 1 (standaard 0.05)")
+    parser.add_argument("--gripper-via", choices=["planner", "actie"], default=GRIPPER_VIA,
+                        help="planner = puur MoveIt (gripper-planner-services), actie = GripperCommand-actie")
     parser.add_argument("--zonder-gripper", action="store_true",
                         help="de gripper-service niet gebruiken (alleen attach in de scene)")
     parser.add_argument("--tip", action="store_true",
@@ -1707,6 +1826,7 @@ def main():
         if spelmodus is None:
             return
 
+    GRIPPER_VIA = args.gripper_via
     if not 0.0 < args.snelheid <= 1.0:
         print("--snelheid moet groter zijn dan 0 en hoogstens 1 zijn (bijvoorbeeld 0.05).")
         return
