@@ -436,7 +436,7 @@ class StartScreen(Screen):
 
     def on_robot_state(self, state, message):
         self.hint.setText("" if state == "connected" else
-                          "Geen robotverbinding: de partij wordt alleen op het scherm gespeeld.")
+                          f"Niet verbonden ({self.app.robot.mode_label}): de partij wordt alleen op het scherm gespeeld.")
 
 
 class BoardCheckScreen(Screen):
@@ -463,7 +463,7 @@ class BoardCheckScreen(Screen):
 
         t = QLabel("Bordpositie checken")
         t.setObjectName("title")
-        s = QLabel("De gesloten G2-gripper beweegt naar 5 mm boven de 4 zijden van het dambord zodat je het fysieke bord exact recht kunt leggen.")
+        s = QLabel("De gesloten G2-gripper beweegt langs de 4 zijden van het dambord op de ingestelde checkhoogte zodat je het bord recht kunt leggen.")
         s.setObjectName("subtitle")
         s.setWordWrap(True)
         root.addWidget(t)
@@ -507,12 +507,12 @@ class BoardCheckScreen(Screen):
         self.stop_btn.setEnabled(False)
         if self.app.robot.connected:
             self.start_btn.setEnabled(True)
-            self.status_lbl.setText("Klaar om de 4 zijden van het bord te controleren.")
+            self.status_lbl.setText(f"Klaar om de 4 zijden te controleren ({self.app.robot.mode_label}).")
             self.coord_lbl.setText("Druk op 'Start controle' om de grijper te sluiten en naar de voorzijde te bewegen.")
         else:
             self.start_btn.setEnabled(False)
-            self.status_lbl.setText("Robot niet verbonden.")
-            self.coord_lbl.setText("Verbind eerst met de robot via de knop rechtsboven.")
+            self.status_lbl.setText(f"Niet verbonden ({self.app.robot.mode_label}).")
+            self.coord_lbl.setText("Verbind eerst via de knop rechtsboven.")
 
     def _call(self, what, fn, *args):
         self._what = what
@@ -662,9 +662,10 @@ class GameScreen(Screen):
         sl.addWidget(hline())
 
         sl.addWidget(section("Stand"))
-        self.rows = {1: PlayerRow(True), -1: PlayerRow(False)}
-        sl.addWidget(self.rows[1])
+        # Speler 1 (-1) is altijd wit; Speler 2 (1) is altijd zwart
+        self.rows = {-1: PlayerRow(False), 1: PlayerRow(True)}
         sl.addWidget(self.rows[-1])
+        sl.addWidget(self.rows[1])
         sl.addSpacing(4)
         sl.addWidget(hline())
 
@@ -759,8 +760,8 @@ class GameScreen(Screen):
                                   "Klik een stuk en dan een doelvak." if s.is_human_turn() else "")
         a, b = s.counts()
         n0, n1 = s.mode.names
-        self.rows[1].update_row(n0, f"{a} stukken · {s.captured[1]} geslagen", not s.over and s.turn == 1)
-        self.rows[-1].update_row(n1, f"{b} stukken · {s.captured[-1]} geslagen", not s.over and s.turn == -1)
+        self.rows[-1].update_row(n0, f"{b} stukken · {s.captured[-1]} geslagen", not s.over and s.turn == -1)
+        self.rows[1].update_row(n1, f"{a} stukken · {s.captured[1]} geslagen", not s.over and s.turn == 1)
 
 
 class CalibrationScreen(Screen):
@@ -907,7 +908,7 @@ class MainWindow(QMainWindow):
         self.resize(1320, 820)
         self.setMinimumSize(1100, 720)
 
-        self.robot = RobotController()
+        self.robot = RobotController(simulation_mode=False)
         self.robot_state, self.robot_message = "disconnected", "Niet verbonden"
         self._bg = Background()
         self._bg.done.connect(self._on_connect_done)
@@ -946,12 +947,14 @@ class MainWindow(QMainWindow):
         self.crumb = QLabel("")
         self.crumb.setObjectName("crumb")
         self.status = StatusLine()
+        self.mode_btn = make_button("robotarm", "ghost", self.toggle_mode, 30)
         self.connect_btn = make_button("verbinden", "ghost", self.toggle_robot, 30)
         lay.addWidget(brand)
         lay.addWidget(sep)
         lay.addWidget(self.crumb)
         lay.addStretch()
         lay.addWidget(self.status)
+        lay.addWidget(self.mode_btn)
         lay.addWidget(self.connect_btn)
         return h
 
@@ -975,10 +978,22 @@ class MainWindow(QMainWindow):
         return f
 
     def _refresh_header(self):
-        self.status.set_state(self.robot_state, "Robot · " + self.robot_message)
+        is_sim = bool(self.robot.simulation_mode)
+        self.mode_btn.setText("simulatie" if is_sim else "robotarm")
+        label = self.robot.mode_label.capitalize()
+        self.status.set_state(self.robot_state, f"{label} · {self.robot_message}")
         self.connect_btn.setEnabled(self.robot_state != "connecting")
+        self.mode_btn.setEnabled(self.robot_state != "connecting")
         self.connect_btn.setText("verbreken" if self.robot_state == "connected" else
                                  "opnieuw proberen" if self.robot_state == "error" else "verbinden")
+
+    def toggle_mode(self):
+        if self.robot_state == "connecting":
+            return
+        self.robot.disconnect()
+        self.robot.set_simulation_mode(not self.robot.simulation_mode)
+        self._set_robot_state("connecting", f"Verbinden ({self.robot.mode_label})...")
+        self._bg.run(self.robot.connect)
 
     def show_screen(self, name, **kwargs):
         screen = self.screens[name]
@@ -1008,16 +1023,16 @@ class MainWindow(QMainWindow):
             self.connect_robot()
 
     def connect_robot(self):
-        if self.robot_state in ("connecting", "connected"):
+        if self.robot_state == "connecting":
             return
-        self._set_robot_state("connecting", f"Verbinden met {ROBOT_IP}...")
+        self._set_robot_state("connecting", f"Verbinden ({self.robot.mode_label})...")
         self._bg.run(self.robot.connect)
 
     def _on_connect_done(self, _res, err):
         if err:
             self._set_robot_state("error", f"Niet verbonden: {err}")
         else:
-            self._set_robot_state("connected", f"Verbonden met {ROBOT_IP}")
+            self._set_robot_state("connected", f"Verbonden ({self.robot.mode_label})")
 
     def closeEvent(self, event):
         game = self.screens["game"]

@@ -1,0 +1,138 @@
+Subject: [PATCH] xarm_planner: configure straight-line velocity without changing services
+
+Based on xArm-Developer/xarm_ros2 ac736c92b02de7ca7e0be6f737d77d46707464d8.
+
+PlanSingleStraight only carries a pose. Add velocity_scale to the existing
+xarm_planner_node and pass its value into a Cartesian-planning overload.
+Keep both ROS nodes, all service definitions and the original C++ overload.
+The default remains 0.3; acceleration scaling remains the vendor's 0.1.
+
+Reject non-double, non-finite and out-of-range values at startup and when
+parameters are changed. Valid velocity scaling is (0, 1], relative to the
+configured joint limits, not a TCP speed in m/s. The setting affects future
+straight-line plans and is shared by clients of the runner.
+
+MoveGroupInterface has mutable scaling shared by Cartesian, joint and pose
+planning. Snapshot it through constructMotionPlanRequest and restore it with
+a scope guard, including on failure or exception. Trajectory timing retains
+the requested speed after restoration; joint and pose planning retain theirs.
+
+Requires MoveIt with Cartesian velocity scaling support (the project's
+Humble image currently has MoveIt 2.5.10). Older releases may ignore it.
+Apply with git apply --check and git apply in the xarm_ros2 checkout, then
+rebuild xarm_planner. Dockerfile does this after the dependency layers so
+only the planner needs rebuilding when this patch changes.
+
+diff --git a/xarm_planner/include/xarm_planner/xarm_planner.h b/xarm_planner/include/xarm_planner/xarm_planner.h
+index e6df24c..f7e1602 100644
+--- a/xarm_planner/include/xarm_planner/xarm_planner.h
++++ b/xarm_planner/include/xarm_planner/xarm_planner.h
+@@ -38,6 +38,8 @@ namespace xarm_planner
+         bool planPoseTarget(const geometry_msgs::msg::Pose& pose_target);
+         bool planPoseTargets(const std::vector<geometry_msgs::msg::Pose>& pose_target_vector);
+         bool planCartesianPath(const std::vector<geometry_msgs::msg::Pose>& pose_target_vector);
++        // Per-plan scaling; the original overload retains the vendor default.
++        bool planCartesianPath(const std::vector<geometry_msgs::msg::Pose>& pose_target_vector, double velocity_scale);
+ 
+         bool executePath(bool wait = true);
+     private:
+diff --git a/xarm_planner/src/xarm_planner.cpp b/xarm_planner/src/xarm_planner.cpp
+index 07b401d..16e0061 100644
+--- a/xarm_planner/src/xarm_planner.cpp
++++ b/xarm_planner/src/xarm_planner.cpp
+@@ -75,9 +75,27 @@ bool XArmPlanner::planPoseTargets(const std::vector<geometry_msgs::msg::Pose>& p
+ }
+ 
+ bool XArmPlanner::planCartesianPath(const std::vector<geometry_msgs::msg::Pose>& pose_target_vector)
+-{   
+-    // moveit_msgs::msg::RobotTrajectory trajectory;
+-    
++{
++    return planCartesianPath(pose_target_vector, max_velocity_scaling_factor);
++}
++
++bool XArmPlanner::planCartesianPath(const std::vector<geometry_msgs::msg::Pose>& pose_target_vector, double velocity_scale)
++{
++    // Reject invalid values: MoveIt can replace zero with a default scaling.
++    if (!(velocity_scale > 0.0 && velocity_scale <= 1.0)) {
++        RCLCPP_ERROR(node_->get_logger(), "velocity_scale must be in (0, 1]");
++        return false;
++    }
++    moveit_msgs::msg::MotionPlanRequest previous;
++    move_group_->constructMotionPlanRequest(previous);
++    // Restore on success, failure and exception so joint/pose plans are unaffected.
++    struct RestoreVelocityScaling {
++        moveit::planning_interface::MoveGroupInterface& group;
++        double scale;
++        ~RestoreVelocityScaling() { group.setMaxVelocityScalingFactor(scale); }
++    } restore{*move_group_, previous.max_velocity_scaling_factor};
++    move_group_->setMaxVelocityScalingFactor(velocity_scale);
++
+     double fraction = move_group_->computeCartesianPath(pose_target_vector, eef_step, jump_threshold, trajectory_);
+     bool success = true;
+     if(fraction < 0.9) {
+diff --git a/xarm_planner/src/xarm_planner_node.cpp b/xarm_planner/src/xarm_planner_node.cpp
+index 5c32efd..bc37e6f 100644
+--- a/xarm_planner/src/xarm_planner_node.cpp
++++ b/xarm_planner/src/xarm_planner_node.cpp
+@@ -6,6 +6,7 @@
+  ============================================================================*/
+ 
+ #include <signal.h>
++#include <stdexcept>
+ #include <rclcpp/rclcpp.hpp>
+ #include "xarm_planner/xarm_planner.h"
+ #include <std_msgs/msg/bool.hpp>
+@@ -31,6 +32,7 @@ private:
+ private:
+     rclcpp::Node::SharedPtr node_;
+     std::shared_ptr<xarm_planner::XArmPlanner> xarm_planner_;
++    rclcpp::node_interfaces::OnSetParametersCallbackHandle::SharedPtr velocity_scale_callback_;
+ 
+     rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr exec_plan_sub_;
+ 
+@@ -60,6 +62,28 @@ XArmPlannerRunner::XArmPlannerRunner(rclcpp::Node::SharedPtr& node)
+ 
+     xarm_planner_ = std::make_shared<xarm_planner::XArmPlanner>(group_name);
+ 
++    // Configuration belongs to the runner; keep MoveIt's separate node intact.
++    auto validate_scale = [](const std::vector<rclcpp::Parameter>& parameters) {
++        rcl_interfaces::msg::SetParametersResult result;
++        result.successful = true;
++        for (const auto& parameter : parameters) {
++            if (parameter.get_name() == "velocity_scale" &&
++                (parameter.get_type() != rclcpp::ParameterType::PARAMETER_DOUBLE ||
++                 !(parameter.as_double() > 0.0 && parameter.as_double() <= 1.0))) {
++                result.successful = false;
++                result.reason = "velocity_scale must be a double in (0, 1]";
++            }
++        }
++        return result;
++    };
++    velocity_scale_callback_ = node_->add_on_set_parameters_callback(validate_scale);
++    if (!node_->has_parameter("velocity_scale"))
++        node_->declare_parameter<double>("velocity_scale", 0.3);
++    // Launch overrides may have been auto-declared before our callback existed.
++    const auto validation = validate_scale({node_->get_parameter("velocity_scale")});
++    if (!validation.successful)
++        throw std::invalid_argument(validation.reason);
++
+     exec_plan_server_ = node_->create_service<xarm_msgs::srv::PlanExec>("xarm_exec_plan", BIND_CLS_CB(&XArmPlannerRunner::exec_plan_cb));
+     pose_plan_server_ = node_->create_service<xarm_msgs::srv::PlanPose>("xarm_pose_plan", BIND_CLS_CB(&XArmPlannerRunner::do_pose_plan));
+     joint_plan_server_ = node_->create_service<xarm_msgs::srv::PlanJoint>("xarm_joint_plan", BIND_CLS_CB(&XArmPlannerRunner::do_joint_plan));
+@@ -84,7 +108,7 @@ bool XArmPlannerRunner::do_single_cartesian_plan(const std::shared_ptr<xarm_msgs
+ {
+     std::vector<geometry_msgs::msg::Pose> waypoints;
+     waypoints.push_back(req->target);
+-    bool success = xarm_planner_->planCartesianPath(waypoints);
++    bool success = xarm_planner_->planCartesianPath(waypoints, node_->get_parameter("velocity_scale").as_double());
+     res->success = success;
+     return success;
+ }
+@@ -118,4 +142,4 @@ int main(int argc, char** argv)
+ 
+     RCLCPP_INFO(node->get_logger(), "xarm_planner_node over");
+     return 0;
+-}
+\ No newline at end of file
++}

@@ -1,5 +1,6 @@
 services:
   xarm7-ctl:
+    command: ["sleep", "infinity"]
     build: .
     container_name: xarm7-ctl
     privileged: true
@@ -16,6 +17,7 @@ services:
       - MESA_GL_VERSION_OVERRIDE=3.3
       - ROS_DOMAIN_ID=42
       - ROS_LOCALHOST_ONLY=1
+      - ROBOT_IP=${ROBOT_IP:-}
     volumes:
       - /run/desktop/mnt/host/wslg/.X11-unix:/tmp/.X11-unix:rw
       - /run/desktop/mnt/host/wslg:/mnt/wslg
