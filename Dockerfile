@@ -14,6 +14,7 @@ SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         git \
+        python3-pip \
         ros-humble-gripper-controllers \
         ros-humble-joint-state-publisher \
         ros-humble-moveit \
@@ -48,10 +49,15 @@ RUN apt-get update \
 # Directories mounted by docker-compose.yml
 RUN mkdir -p /home/ubuntu/src /home/ubuntu/scene_objects /home/ubuntu/overlay_ws/src
 
+# Python-pakketten voor het damspel: damregels en de xArm-SDK
+RUN pip3 install --no-cache-dir pydraughts xarm-python-sdk
+
 # Apply our documented vendor change after the expensive dependency layers.
 # Rebuild only xarm_planner; edits to the patch reuse the original workspace build.
 COPY patches/xarm-planner-velocity-scale.patch /tmp/xarm-planner-velocity-scale.patch
-RUN git -C src/xarm_ros2 apply --check /tmp/xarm-planner-velocity-scale.patch \
+# Windows CRLF in het patchbestand laat 'git apply' falen: eerst verwijderen.
+RUN sed -i 's/\r$//' /tmp/xarm-planner-velocity-scale.patch \
+    && git -C src/xarm_ros2 apply --check /tmp/xarm-planner-velocity-scale.patch \
     && git -C src/xarm_ros2 apply /tmp/xarm-planner-velocity-scale.patch \
     && source /opt/ros/${ROS_DISTRO}/setup.bash \
     && source install/setup.bash \

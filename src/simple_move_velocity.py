@@ -16,7 +16,7 @@ plan.wait_for_service()
 execute.wait_for_service()
 
 # Fraction of the configured joint velocity limits, valid in (0, 1].
-VELOCITY_SCALE = 0.2
+VELOCITY_SCALE = 0.1
 settings = node.create_client(SetParameters, "/xarm_planner_node/set_parameters")
 settings.wait_for_service()
 speed_req = SetParameters.Request(parameters=[
