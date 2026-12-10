@@ -145,6 +145,7 @@ TRAVEL_Y = None
 Z_CORRECTIE = 0.031
 OPTILLEN = 0.045       # de schijf wordt zoveel opgetild tijdens het verplaatsen (m); bepaalt ook de home-hoogte
 GRIJP_DIEPTE = 0.022   # de arm zakt zoveel (m) onder de bovenkant van de schijf
+LOSLAAT_HOGER = 0.005            # de schijf wordt zoveel (m) hoger losgelaten (0,5 cm); 0.0 = zoals het model zegt
 RESET_EXTRA_PAK_DIEPTE = 0.005   # bij het terugzetten (s) 0,5 cm dieper grijpen
 HOME_JOINTS = None
 EEF_LINK = "link_tcp"
@@ -1399,7 +1400,7 @@ def verplaats_schijf(node, log, naam, doel_x, doel_y, doel_laag=0, extra_pak_die
     pak_z = top_z + CLEARANCE + TCP_OFFSET - GRIJP_DIEPTE - extra_pak_diepte
     midden_z = top_z - hoogte / 2.0
     eind_midden_z = midden_z_op(doel_x, doel_y, hoogte, doel_laag)
-    pak_z_eind = pak_z + extra_pak_diepte + (eind_midden_z - midden_z)
+    pak_z_eind = pak_z + extra_pak_diepte + (eind_midden_z - midden_z) + LOSLAAT_HOGER
 
     reis_z_van = max(reis_hoogte(), pak_z + 0.03)
     reis_z_naar = max(reis_hoogte(), pak_z_eind + 0.03)
