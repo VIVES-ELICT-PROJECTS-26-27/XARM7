@@ -141,8 +141,8 @@ class XboxController(Node):
             return
 
         linear = (
-            self._axis(self._axes, self.AXIS_LEFT_X) * self._linear_speed,
             self._axis(self._axes, self.AXIS_LEFT_Y, invert=True) * self._linear_speed,
+            self._axis(self._axes, self.AXIS_LEFT_X, invert=True) * self._linear_speed,
             self._axis(self._axes, self.AXIS_DPAD_Y, invert=True) * self._linear_speed,
         )
         left_trigger = max(

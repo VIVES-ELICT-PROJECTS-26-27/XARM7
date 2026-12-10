@@ -9,6 +9,7 @@ from launch.actions import (
     DeclareLaunchArgument,
     ExecuteProcess,
     IncludeLaunchDescription,
+    LogInfo,
     OpaqueFunction,
 )
 from launch.launch_description_sources import PythonLaunchDescriptionSource
@@ -19,6 +20,12 @@ from launch_ros.substitutions import FindPackageShare
 
 def launch_setup(context, *args, **kwargs):
     robot_ip = LaunchConfiguration("robot_ip").perform(context).strip()
+    auto_home_real = (
+        LaunchConfiguration("auto_home_real").perform(context).strip().lower()
+    )
+    if auto_home_real not in ("true", "false"):
+        raise ValueError("auto_home_real must be 'true' or 'false'")
+
     prefix = LaunchConfiguration("prefix", default="").perform(context)
     hw_ns = LaunchConfiguration("hw_ns", default="xarm").perform(context)
     gripper_version = LaunchConfiguration(
@@ -169,13 +176,34 @@ def launch_setup(context, *args, **kwargs):
         cmd=[sys.executable, os.path.join(os.path.dirname(__file__), "motion_arbiter.py")],
         output="screen",
     )
-    return [planner, servo, arbiter]
+    actions = [planner, servo, arbiter]
+    if not robot_ip or auto_home_real == "true":
+        actions.append(
+            ExecuteProcess(
+                cmd=[
+                    sys.executable,
+                    os.path.join(os.path.dirname(__file__), "simple_move.py"),
+                ],
+                output="screen",
+            )
+        )
+    else:
+        actions.append(
+            LogInfo(
+                msg=(
+                    "Real-arm startup homing is disabled; pass "
+                    "auto_home_real:=true to enable it."
+                )
+            )
+        )
+    return actions
 
 
 def generate_launch_description():
     return LaunchDescription(
         [
             DeclareLaunchArgument("robot_ip", default_value=""),
+            DeclareLaunchArgument("auto_home_real", default_value="false"),
             DeclareLaunchArgument("prefix", default_value=""),
             DeclareLaunchArgument("hw_ns", default_value="xarm"),
             DeclareLaunchArgument("add_gripper", default_value="true"),

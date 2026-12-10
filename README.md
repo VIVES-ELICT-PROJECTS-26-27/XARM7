@@ -132,9 +132,12 @@ docker compose run --rm xarm7-ctl hybrid
 
 # Physical xArm
 docker compose run --rm xarm7-ctl hybrid 192.168.1.237
+
+# Physical xArm, explicitly enable startup movement to the simple_move.py pose
+docker compose run --rm xarm7-ctl hybrid 192.168.1.237 auto_home_real:=true
 ```
 
-This starts the planner bringup once, adds its MoveIt Servo server to that robot/MoveIt setup, and starts the motion arbiter. The planner and Servo publish through the same xArm trajectory controller. Do not start the separate `planner` and `servo` modes together.
+Simulation automatically moves to the pose defined in `src/simple_move.py` once the planner services are available. For a physical xArm, this startup movement is disabled by default; pass `auto_home_real:=true` only when the workspace is clear and you intend the robot to move. The startup move uses the shared motion arbiter. This starts the planner bringup once, adds its MoveIt Servo server to that robot/MoveIt setup, and starts the motion arbiter. The planner and Servo publish through the same xArm trajectory controller. Do not start the separate `planner` and `servo` modes together.
 
 In another shell attached to that same container, run a planner-based checker script and/or the Xbox controller:
 
