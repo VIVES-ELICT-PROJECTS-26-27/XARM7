@@ -1,3 +1,5 @@
+# For full proper guide see the main branch, folder Docs, file: Handleiding_Xbox-controllerbesturing_verbeterd.docx
+
 # xArm7 Checkers and Robotics Environment
 
 This project runs a UFactory xArm7 with ROS 2 Humble, MoveIt 2, MoveIt Servo,
