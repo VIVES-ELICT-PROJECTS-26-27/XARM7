@@ -68,7 +68,7 @@ De omzetting van damvelden (`a1` t/m `j10`) naar robotcoördinaten in [`src/test
 
 | Map / Bestand | Inhoud |
 |---|---|
-| `src/` | De volledige grafische Dammen-applicatie (`test_gui.py`, `gui.py`, `game.py`, `board.py`, `agentgui.py`) en losse ROS 2 / MoveIt-scripts (`volledig_bord_4.py`, `volledig_bord_5.py`, `simple_move.py`, `simple_move_velocity.py`, `keypad_ctrl.py`, `spawn_cube.py`). |
+| `src/` | De volledige grafische Dammen-applicatie (`test_gui.py`, `gui.py`, `game.py`, `board.py`, `agentgui.py`), het dambord-model (`dambord_volledig.stl`) en losse ROS 2 / MoveIt-scripts (`dambord_setup.py`, `volledig_bord_4.py`, `volledig_bord_5.py`, `simple_move.py`, `simple_move_velocity.py`, `keypad_ctrl.py`, `spawn_cube.py`). |
 | `UI/` | Documentatie ([UI/README.md](UI/README.md)) en `requirements.txt` (automatisch geïnstalleerd in de Docker-image). |
 | `patches/` | Patches voor de xArm MoveIt-planner (zoals `xarm-planner-velocity-scale.patch`). |
 | `packages/` | Eigen ROS 2-packages (o.a. `keypad_ctrl`). |
