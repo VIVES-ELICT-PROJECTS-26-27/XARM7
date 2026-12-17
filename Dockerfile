@@ -10,10 +10,13 @@ ENV ROS_DISTRO=humble
 # ROS setup scripts require Bash; propagate failures in any build-time pipelines.
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 
-# Step 1: install ROS / MoveIt and overlay-tutorial dependencies in one layer.
+# Step 1: install ROS / MoveIt, Qt6/PySide6 runtime libs, and overlay-tutorial dependencies in one layer.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         git \
+        libegl1 \
+        libopengl0 \
+        libxcb-cursor0 \
         python3-pip \
         ros-humble-gripper-controllers \
         ros-humble-joint-state-publisher \
@@ -49,8 +52,10 @@ RUN apt-get update \
 # Directories mounted by docker-compose.yml
 RUN mkdir -p /home/ubuntu/src /home/ubuntu/scene_objects /home/ubuntu/overlay_ws/src
 
-# Python-pakketten voor het damspel: damregels en de xArm-SDK
-RUN pip3 install --no-cache-dir pydraughts xarm-python-sdk
+# Python-pakketten voor het damspel en de GUI: damregels, xArm-SDK en PySide6
+COPY UI/requirements.txt /tmp/ui-requirements.txt
+RUN pip3 install --no-cache-dir -r /tmp/ui-requirements.txt xarm-python-sdk \
+    && rm -f /tmp/ui-requirements.txt
 
 # Apply our documented vendor change after the expensive dependency layers.
 # Rebuild only xarm_planner; edits to the patch reuse the original workspace build.
