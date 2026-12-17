@@ -105,3 +105,8 @@ De omzetting van damvelden (`a1` t/m `j10`) naar robotcoördinaten in [`src/test
 ## Documentatie
 
 - **[UI/README.md](UI/README.md)** — Handleiding, spelmodi, configuratie en probleemoplossing voor de Dammen-GUI.
+- **[Docs/Handleiding xArm7 Damproject (2).pdf](Docs/Handleiding%20xArm7%20Damproject%20(2).pdf)** — Algemene projecthandleiding voor het xArm7 Damproject.
+- **[Docs/Guide_GELLO_xArm7_verbeterd_met_problemen.docx](Docs/Guide_GELLO_xArm7_verbeterd_met_problemen.docx)** — Handleiding en bekende problemen voor de **GELLO Arm**-teleoperatie (code in [`GELLO Arm/`](GELLO%20Arm/)).
+- **[Docs/Handleiding_Xbox-controllerbesturing_verbeterd.docx](Docs/Handleiding_Xbox-controllerbesturing_verbeterd.docx)** — Handleiding voor de **Xbox-controllerbesturing** (code in [`Xbox implementatie/`](Xbox%20implementatie/)).
+- **[Docs/Flowchart met Gemini.jpeg](Docs/Flowchart%20met%20Gemini.jpeg)** & **[Docs/Originele flowchart.drawio](Docs/Originele%20flowchart.drawio)** — Flowcharts van het systeemontwerp.
+- **[archive/A01_pick_place_tutorials.md](archive/A01_pick_place_tutorials.md)** & **[archive/feedback.md](archive/feedback.md)** — Gearchiveerde pick-and-place tutorials en feedbacknotities.
