@@ -1,415 +1,474 @@
-# xArm7 ROS 2 Development Environment
+# xArm7 Checkers and Robotics Environment
 
-A Docker-based development environment for the xArm7 robotic arm using ROS 2 Humble and MoveIt 2. The container can be launched either in servo mode or in planner mode. For both modes you can either control a simulation or the real robot. 
+This project runs a UFactory xArm7 with ROS 2 Humble, MoveIt 2, MoveIt Servo,
+and Docker. It contains a simulated 10 x 10 draughts/checkers board, planner-
+and Servo-based movement tools, Xbox controller jogging, and an SDK-based
+physical-arm implementation.
 
-## Introduction
+The primary build is the **hybrid** mode: it starts the xArm planner stack and
+MoveIt Servo together, then coordinates access to the robot with a shared motion
+arbiter.
 
-### Planner
-https://github.com/user-attachments/assets/cb43e891-b189-4561-9a3b-d466995449d2
+> [!WARNING]
+> This software can move a real robot. Keep the workspace clear, verify the
+> gripper and board setup, and keep the robot emergency stop within reach.
+> Simulation does not use the same physical collision and force limits as a real
+> xArm.
 
-> **Drag the interactive marker to set a goal pose, then click "Plan & Execute"**
+## Features
 
-### Servo
-
-Moveit Servo facilitates realtime control of the robot arm. The servo accepts invidual joint velocities, desired velocity of the end effector or the desired pose of the end effector.   
-Read the explanation on the [moveit page](https://moveit.picknik.ai/main/doc/examples/realtime_servo/realtime_servo_tutorial.html).
-
-### Reading List
-* Read the [beginner ROS tutorial](https://docs.ros.org/en/humble/Tutorials/Beginner-CLI-Tools.html)
-* Watch the [MoveIt Introduction Video](https://youtu.be/7KvF7Dj7bz0)
-* Read the [MoveIt quickstart](https://moveit.picknik.ai/main/doc/tutorials/quickstart_in_rviz/quickstart_in_rviz_tutorial.html)
-* Understand the [MoveIt ecosystem](https://picknik.ai/hardware-ecosystem/)
+- Planner, Servo, hybrid, and empty-container launch modes
+- Simulated and real-robot support
+- Shared planner/Servo motion leasing
+- 10 x 10 draughts scene with 40 checker pieces
+- Draughts move scripts for the MoveIt planning scene
+- Xbox controller jogging and checker gripper control
+- Keypad Cartesian jogging
+- Direct physical-arm draughts control through the xArm SDK
+- Persistent Docker overlay workspace for custom ROS 2 packages
+- RViz scene objects and STL board support
 
 ## Prerequisites
 
-* Ubuntu/Linux or Windows 10/11 with WSL2
-* Docker
-* For WSL2: WSLg (included in Windows 11, or Windows 10 build 21364+)
+- Ubuntu/Linux, or Windows 10/11 with WSL2
+- Docker Engine or Docker Desktop
+- WSLg for Windows/WSL graphical applications
+- An Xbox-compatible Linux `/dev/input` controller for Xbox control
+- Network access to the robot for real-arm modes
 
-### Installation
+On Windows, run Docker and the commands below from WSL. Make sure Docker has
+access to WSLg and to the mounted `/dev/input` directory.
+
+## Build the container
+
+Run this from the repository directory:
 
 ```bash
-# Build the container
-
 docker compose build
 ```
 
-### Optional: Create your own scripts
-Create your own scripts in the `src` directory. Launch a container with the MoveIt servo or with the MoveIt planner and then attach a bash shell to your running container. Run your scripts from the shell with `python3 /home/ubuntu/src/your_script.py`
+The Docker image uses ROS 2 Humble and the xArm ROS 2 packages. Host directories
+are mounted into the container, so edits to `src/`, `packages/`, `scene_objects/`,
+and `tutorials/` are visible without rebuilding the image.
 
-The following example scripts are already present:
-* `keypad_ctrl.py` a controller that takes numeric keypad controls and moves the robot. (requires MoveIt servo)
-* `simple_move.py` a simple script that moves the robot to a predefined position. (requires MoveIt Path Planner)
-* `spawn_cube.py` a script that spawns a marker object into rviz. (Useful for simulations with objects)
+## Launch modes
 
-### Optional: Add your own ROS packages
-You can create or import your own packages in the `packages/` directory. These packages will be built inside `overlay_ws` in the docker container. Build them inside the container on initial use and afterwards every time you add a new package. The result is kept for the next container:
+### Hybrid planner and Servo (recommended)
 
-```bash
-docker exec -it hn-xarm7-sim-xarm7-ctl-run-<id> bash
-source /opt/ros/humble/setup.bash
-source /home/ubuntu/ros2_ws/install/setup.bash
-cd /home/ubuntu/overlay_ws
-colcon build --symlink-install
-source install/setup.bash
-```
-Launch the container with the MoveIt servo or MoveIt planner. Attach a bash shell to the running container and run `ros2 run your_package your_node`
-
-### Optional: Build the MoveIt tutorials
-To learn more about MoveIt you can try some of the tutorials. Clone the Humble branch of the MoveIt tutorials into `tutorials/`:
+Simulation:
 
 ```bash
-mkdir -p tutorials
-git clone -b humble --depth 1 https://github.com/ros-planning/moveit2_tutorials.git tutorials/moveit2_tutorials
+docker compose run --rm xarm7-ctl hybrid
 ```
 
-Do not import `moveit2_tutorials.repos`. That clones MoveIt from source and rebuilds it beside the packages already installed in the image.
-
-`tutorials/` is mounted into the same `overlay_ws` as `packages/`. Build it once inside the container, and again when you add a tutorial package. C++ edits need another build. The result is kept for the next container:
+Real robot:
 
 ```bash
-docker exec -it hn-xarm7-sim-xarm7-ctl-run-<id> bash
-source /opt/ros/humble/setup.bash
-source /home/ubuntu/ros2_ws/install/setup.bash
-cd /home/ubuntu/overlay_ws
-colcon build --symlink-install
-source install/setup.bash
+docker compose run --rm xarm7-ctl hybrid 192.168.1.237
 ```
 
-These examples launch the Panda arm, not the xArm.
+Replace `192.168.1.237` with the robot's IP address. The computer running Docker
+must be able to reach the robot:
 
-### Optional: Scene Objects
-Add scene objects in the directory `scene objects`. This directory is mounted onto docker container so that objects in this directory can be loaded into the MotionPlanning pane in RVIZ. 
-
-## Running the container
-### Launch Modes
-You can choose the appplications that are launched in the container
-
-1. MoveIt Planner
-2. MoveIt Servo
-3. Hybrid Planner + Servo
-4. Empty Container
-5. Attach a shell to a running container
-
-### 1. MoveIt Planner
+```bash
+ping 192.168.1.237
 ```
+
+The hybrid launch starts:
+
+- The xArm MoveIt planner
+- MoveIt Servo
+- `motion_arbiter.py`
+- RViz and `ros2_control`
+- A G2 gripper configuration
+
+By default, the simulated arm performs an automatic startup move to the pose
+defined in `src/simple_move.py`. Real-arm startup homing is disabled. To enable
+it explicitly, only after confirming the robot's workspace is clear:
+
+```bash
+docker compose run --rm xarm7-ctl hybrid 192.168.1.237 auto_home_real:=true
+```
+
+Do not start separate `planner` and `servo` containers at the same time as
+`hybrid`. The planner and Servo share the same trajectory controller, and the
+motion arbiter ensures only one controller owns the robot.
+
+### Planner
+
+Simulation:
+
+```bash
 docker compose run --rm xarm7-ctl planner
 ```
 
-Without an ip address after the planner parameter creates a simulator. It launches:
-
-* **RViz2** - Visualization and motion planning interface
-* **MoveIt 2** - Motion planning framework
-* **ros2_control** - Robot controller interface
-
-To connect to a physical xArm7:
-
-```bash
-docker compose run --rm xarm7-ctl planner <robot_ip>
-```
-
-For example:
+Real robot:
 
 ```bash
 docker compose run --rm xarm7-ctl planner 192.168.1.237
 ```
 
-The computer running Docker must be able to reach the robot over the network.
+This launch starts RViz, the MoveIt motion planner, and `ros2_control`.
+
+In RViz:
+
+1. Open the **MotionPlanning** panel.
+2. Drag the interactive marker to a goal or select a predefined goal state.
+3. Click **Plan** to preview the movement.
+4. Click **Execute** to move the robot.
+
+### Servo
+
+Simulation:
 
 ```bash
-ping 192.168.1.237
-```
-
-### Hybrid Planner + Servo
-
-For applications that need both planned moves and joystick jogging, start the shared hybrid bringup:
-
-```bash
-docker compose build xarm7-ctl
-
-# Simulation
-docker compose run --rm xarm7-ctl hybrid
-
-# Physical xArm
-docker compose run --rm xarm7-ctl hybrid 192.168.1.237
-
-# Physical xArm, explicitly enable startup movement to the simple_move.py pose
-docker compose run --rm xarm7-ctl hybrid 192.168.1.237 auto_home_real:=true
-```
-
-Simulation automatically moves to the pose defined in `src/simple_move.py` once the planner services are available. For a physical xArm, this startup movement is disabled by default; pass `auto_home_real:=true` only when the workspace is clear and you intend the robot to move. The startup move uses the shared motion arbiter. This starts the planner bringup once, adds its MoveIt Servo server to that robot/MoveIt setup, and starts the motion arbiter. The planner and Servo publish through the same xArm trajectory controller. Do not start the separate `planner` and `servo` modes together.
-
-In another shell attached to that same container, run a planner-based checker script and/or the Xbox controller:
-
-```bash
-python3 /home/ubuntu/src/dammen_continue.py
-python3 /home/ubuntu/src/xbox_ctrl.py
-```
-
-If Servo reports that the arm is very close to a singularity and stops, first move the simulated arm to the keypad controller's ready pose. Run `python3 /home/ubuntu/src/keypad_ctrl.py`, wait for the arm to finish moving, then press `q` and start the Xbox controller. The fake arm's initial joint pose can be singular, so jogging may be halted until it is repositioned.
-
-The arbiter grants motion to only one client at a time. Checker scripts hold the lease across a complete move; Xbox Servo holds it while the deadman is held. Hold LB to jog, press A for a partial checker grip, and press B to open the G2 gripper. When a checker is within 35 mm of the simulated gripper, A attaches the nearest `Cylinder_*` object to `link_tcp` in the MoveIt scene; B detaches it at its current simulated position. This explicit scene update is needed because the simulator has no physics-based grasping. The shared gripper positions follow the xArm ROS joint convention: `0.0` is open and `0.85` is fully closed. Checker scripts use `0.55` as an initial grip position for nominal 30 mm pieces; verify the fit in simulation and calibrate it for the actual pieces before hardware use. This is position control, not force limiting. Planner-based checker scripts also command the physical gripper when picking and placing pieces. If a motion operation fails unexpectedly, its lease may stay locked rather than allowing a second controller to move an arm whose state is uncertain. Before recovering/restarting the hybrid bringup, verify the arm is stopped. Do not bypass the arbiter with direct trajectory actions, planner services, Servo topics, or SDK commands while another client owns the arm. This software coordination is not a substitute for the robot's emergency stop.
-
-`volledig_bord_3.py` controls the physical arm through the xArm SDK rather than the planner services; it is also lease-gated, but requires a reachable physical robot and should not be used as the simulated-arm example.
-
-### 2. MoveIt Servo
-```
 docker compose run --rm xarm7-ctl servo
 ```
 
-Without an IP address, this starts a simulation. It launches:
-
-* **RViz2** - Visualization
-* **MoveIt Servo** - Streams Cartesian velocity to the arm
-* **ros2_control** - Robot controller interface
-
-To connect to a physical xArm7:
-
-```bash
-docker compose run --rm xarm7-ctl servo <robot_ip>
-```
-
-For example:
+Real robot:
 
 ```bash
 docker compose run --rm xarm7-ctl servo 192.168.1.237
 ```
 
-The computer running Docker must be able to reach the robot over the network.
-
-```bash
-ping 192.168.1.237
-```
-In a second shell inside that container, hold a key to jog the arm:
+Open another shell in the running container:
 
 ```bash
 docker exec -it hn-xarm7-sim-xarm7-ctl-run-<id> bash
-source /opt/ros/humble/setup.bash
-source /home/ubuntu/ros2_ws/install/setup.bash
 python3 /home/ubuntu/src/keypad_ctrl.py
 ```
 
-| Key | Motion |
-|-----|--------|
-| `8` / `2` | forward / backward |
-| `4` / `6` | left / right |
-| `-` / `+` | up / down |
+The keypad controller uses the keys configured in `keypad_ctrl.py`. Releasing a
+key stops motion; `q` or `Esc` quits.
 
-`q` quits. Releasing a key stops that motion.
+### Empty container
 
-### 4. Empty Container
-To start a ROS-configured Bash shell in a **new** container:
+Start a ROS-configured shell in a new container:
 
 ```bash
 docker compose run --rm xarm7-ctl bash
 ```
 
-### 5. Attach shell to running container
-You can also open a new shell in an **already running** container:
+The entrypoint automatically sources the ROS, xArm, and overlay workspaces.
+
+### Attach to a running container
 
 ```bash
 docker exec -it hn-xarm7-sim-xarm7-ctl-run-<id> bash
-
-# Source ROS inside the new shell
 source /opt/ros/humble/setup.bash
 source /home/ubuntu/ros2_ws/install/setup.bash
-
-# Optionally source your custom packages
 source /home/ubuntu/overlay_ws/install/setup.bash
+```
 
-# Launch your python script (Example - requires moveit planner)
+Container names generated by `docker compose run --rm` vary. List active
+containers with:
+
+```bash
+docker ps
+```
+
+## Draughts workflow
+
+The project includes several scene and movement scripts. They are mounted from
+`src/` and can be run directly inside a hybrid or planner container.
+
+### Set up a draughts scene
+
+```bash
+python3 /home/ubuntu/src/opbouw.py
+```
+
+`opbouw.py` asks for the number of pieces, loads the
+`dambord_volledig.stl` mesh when available, and adds the board and checkers to
+the MoveIt planning scene.
+
+Useful options:
+
+```bash
+python3 /home/ubuntu/src/opbouw.py --aantal 20
+python3 /home/ubuntu/src/opbouw.py --aantal 40
+python3 /home/ubuntu/src/opbouw.py --reset
+```
+
+The mesh is stored in `scene_objects/dambord_volledig.stl`.
+
+### Move a checker with planner services
+
+For an interactive 10 x 10 move:
+
+```bash
+python3 /home/ubuntu/src/dammen_continue.py
+```
+
+Enter a move as `B4,C5`. Use `START` to reset pieces to their starting squares
+and `S` to stop.
+
+You can preset the first move:
+
+```bash
+python3 /home/ubuntu/src/dammen_continue.py --zet B4,C5
+```
+
+`dammen1.py` moves a scene object from its current location to a requested
+board square, while `volledig_bord_1.py` and `volledig_bord_2.py` provide larger
+scene-building and complete-board experiments.
+
+### Full physical-arm draughts
+
+`src/volledig_bord_3.py` combines the draughts rules, MoveIt planning scene, AI,
+and direct control of a real xArm through the xArm Python SDK.
+
+Install the required Python packages on the host or add them to the container
+before running:
+
+```bash
+pip install pydraughts xarm-python-sdk
+```
+
+Run it in a container that can reach the robot:
+
+```bash
+python3 /home/ubuntu/src/volledig_bord_3.py --spelers 1
+```
+
+Modes are:
+
+- `--spelers 1`: one human against the AI
+- `--spelers 2`: two people
+- `--spelers 3`: AI against AI
+
+The script also supports `--diepte`, `--mesh`, `--zonder-arm`, and `--reset`.
+This is a real-hardware tool; it does not belong in the simulated-arm
+workflow as a default.
+
+## Xbox controller
+
+In the **hybrid** container, start the controller from a second shell:
+
+```bash
+docker exec -it hn-xarm7-sim-xarm7-ctl-run-<id> bash
+python3 /home/ubuntu/src/xbox_ctrl.py
+```
+
+The script reads `/dev/input/event*` devices through the Linux xpad interface.
+
+| Control | Action |
+| --- | --- |
+| LB | Hold to enable Servo motion |
+| Left/right stick | Jog the arm |
+| D-pad | Additional mapped linear motion |
+| A | Partially close the G2 gripper and attach a nearby checker |
+| B | Open the gripper and detach a checker |
+
+The gripper attachment behavior is simulation-only scene synchronization. The
+simulator has no physics-based grasping. When a checker is within 35 mm of
+`link_tcp`, pressing A attaches the nearest `Cylinder_*` object to the gripper
+in the MoveIt scene. Pressing B places/detaches it at its current pose.
+
+Gripper convention:
+
+- `0.0`: open
+- `0.85`: fully closed
+- `0.55`: default partial grip used by the checker scripts
+
+The `0.55` position is calibrated for nominal 30 mm pieces. It is position
+control, not force-limited grasping. Measure and verify the real pieces before
+hardware use.
+
+If MoveIt Servo reports that the arm is close to a singularity, move the
+simulation to a non-singular ready pose with `keypad_ctrl.py`, wait for it to
+finish, quit with `q`, and restart Xbox control.
+
+## Motion arbiter
+
+The hybrid launch starts `src/motion_arbiter.py`. It provides exclusive
+`checkers`, `xbox`, `keypad`, and `sdk` motion owners under
+`/motion_arbiter/acquire/<owner>` and `/motion_arbiter/release/<owner>`.
+
+The arbiter prevents the planner, Servo, keypad, Xbox controller, and SDK script
+from sending simultaneous motion commands. Planner checker scripts hold a lease
+for a complete move. Xbox jogging holds a lease while LB is held.
+
+If a motion or gripper operation fails, the lease may remain locked to protect
+an arm whose state is uncertain. Before restarting or recovering:
+
+1. Verify that the arm has stopped.
+2. Clear the physical workspace.
+3. Restart the hybrid container.
+4. Do not bypass the arbiter with direct SDK commands or trajectory actions.
+
+The arbiter is software coordination only. It does not replace the robot's
+e-stop or physical safety checks.
+
+## Example Python scripts
+
+| Script | Purpose |
+| --- | --- |
+| `simple_move.py` | Move the arm to a predefined straight-line pose |
+| `spawn_cube.py` | Add a box to the MoveIt scene |
+| `opbouw.py` | Build or reset the draughts board scene |
+| `dammen1.py` | Move one scene object to a board square |
+| `dammen_continue.py` | Interactive repeated checker moves |
+| `volledig_bord_1.py` | Complete scene and move experiment |
+| `volledig_bord_2.py` | Alternate complete-board implementation |
+| `volledig_bord_3.py` | Physical-arm SDK draughts application |
+| `keypad_ctrl.py` | Keyboard Cartesian jogging for Servo |
+| `xbox_ctrl.py` | Xbox Cartesian jogging and gripper scene control |
+| `motion_arbiter.py` | Shared exclusive motion lease service |
+| `ros_draught.py` | Board coordinate and joint-state support |
+
+Run a script inside the container:
+
+```bash
 python3 /home/ubuntu/src/simple_move.py
-
-# Optionally launch a custom ROS node (Example - requires moveit servo)
-ros2 run keypad_ctrl keypad_ctrl
 ```
 
-## Moving the Robot with the Planner
+## Custom ROS 2 packages
 
-### Method 1: RViz Interactive Markers (Recommended)
+Packages in `packages/` are mounted at `/home/ubuntu/overlay_ws/src`.
 
-1. In RViz, look for the **interactive marker** (colored sphere/arrows) at the robot's end effector
-
-2. **Drag the marker** to set a target pose
-
-3. Click **"Plan & Execute"** in the MotionPlanning panel (left side)
-
-### Method 2: MoveIt Motion Planning Panel
-
-1. In RViz's **MotionPlanning** panel:
-
-   * Go to the **"Planning"** tab
-   * Set **Goal State** to a predefined pose or "random valid"
-   * Click **"Plan"** to preview the trajectory
-   * Click **"Execute"** to move the robot
-
-### Method 3: Command Line (ros2 action)
-
-Open a terminal inside the container:
+Build or rebuild the overlay:
 
 ```bash
 docker exec -it hn-xarm7-sim-xarm7-ctl-run-<id> bash
+cd /home/ubuntu/overlay_ws
+colcon build --symlink-install
+source install/setup.bash
 ```
 
-Then send a joint trajectory goal:
+The overlay workspace is stored in the `overlay_ws` Docker volume and is sourced
+by the entrypoint when it is available.
+
+## Scene objects
+
+Files in `scene_objects/` are mounted at `/home/ubuntu/scene_objects`.
+
+Included files:
+
+- `dambord_volledig.stl`: full 10 x 10 board mesh
+- `Test_box.stl`: test object
+
+In RViz, a mesh can also be imported or loaded through the MotionPlanning
+scene tools.
+
+## Useful commands
 
 ```bash
-# Source the workspace
-source /opt/ros/humble/setup.bash
-source /home/ubuntu/ros2_ws/install/setup.bash
-
-# Move to a specific joint configuration (7 joints, in radians)
-ros2 action send_goal /xarm7_traj_controller/follow_joint_trajectory \
-  control_msgs/action/FollowJointTrajectory \
-  "{
-    trajectory: {
-      joint_names: [joint1, joint2, joint3, joint4, joint5, joint6, joint7],
-      points: [
-        { positions: [0.0, 0.0, 0.0, 0.5, 0.0, 0.5, 0.0], time_from_start: { sec: 3 } }
-      ]
-    }
-  }"
-```
-
-### Method 4: Python Script
-
-Python scripts can use ROS 2 and the xArm planner services to plan and execute robot motions.
-
-## Running MoveIT Tutorials
-
-This works only after the tutorials have been installed as described in [Optional: Build the MoveIt tutorials](#optional-build-the-moveit-tutorials). These demos start a Panda arm, so run them from a bash container, not with `planner` or `servo`.
-
-If you built the overlay in the shell you are using, load it. It was not on the path when that container started:
-
-```bash
-source /home/ubuntu/overlay_ws/install/setup.bash
-```
-
-A later `docker compose run --rm xarm7-ctl bash` sources the overlay for you.
-
-Each tutorial page has a "Running the Code" section with the exact launch line. The Humble pages are at [moveit.picknik.ai/humble](https://moveit.picknik.ai/humble/index.html). The same text is in the clone, for example `tutorials/moveit2_tutorials/doc/examples/move_group_interface/move_group_interface_tutorial.rst`.
-
-From inside the container, list what this build installed:
-
-```bash
-find $(ros2 pkg prefix moveit2_tutorials)/share/moveit2_tutorials -name '*.launch.py'
-ros2 pkg executables moveit2_tutorials
-```
-
-A tutorial that brings up RViz by itself is a single command:
-
-```bash
-ros2 launch moveit2_tutorials demo.launch.py
-```
-
-A tutorial that talks to a running MoveIt session needs two shells in the same container. The Move Group C++ Interface page says:
-
-```bash
-ros2 launch moveit2_tutorials move_group.launch.py
-```
-
-```bash
-docker exec -it hn-xarm7-sim-xarm7-ctl-run-<id> bash
-source /opt/ros/humble/setup.bash
-source /home/ubuntu/ros2_ws/install/setup.bash
-source /home/ubuntu/overlay_ws/install/setup.bash
-ros2 launch moveit2_tutorials move_group_interface_tutorial.launch.py
-```
-
-`docker exec` does not run the entrypoint, so that second shell needs all three `source` lines. On the host, run `xhost +local:docker` first if RViz reports that it cannot connect to the display.
-
-## Useful Commands
-
-```bash
-# Enter an already running container
+# Enter a running container
 docker exec -it hn-xarm7-sim-xarm7-ctl-run-<id> bash
 
-# List available topics
+# List ROS topics
 ros2 topic list
 
-# View joint states
+# Inspect joint state
 ros2 topic echo /joint_states
 
-# List available actions
+# List actions
 ros2 action list
 
-# Check controller status
+# Check controller state
 ros2 control list_controllers
 
-# Check the architecture
-ros2 rqt_graph rqt_graph
+# Display the ROS node graph
+ros2 run rqt_graph rqt_graph
 ```
 
-## File Structure
+## File structure
 
 ```text
 XARM7/
-
-├── docker-compose.yml   # Container configuration
-├── Dockerfile           # Image build instructions
-├── cyclonedds.xml       # DDS configuration (optional)
-├── entrypoint.sh        # Startup script
-├── packages/            # ROS packages added to the overlay workspace
-├── tutorials/           # MoveIt tutorials, built in the same overlay
-├── src/                 # User scripts / development code
-├── scene_objects/       # Object files, mounted at /home/ubuntu/scene_objects
-└── README.md            # This file
+├── Dockerfile
+├── docker-compose.yml
+├── entrypoint.sh
+├── cyclonedds.xml
+├── packages/
+│   └── keypad_ctrl/
+├── scene_objects/
+├── src/
+│   ├── motion_arbiter.py
+│   ├── xarm7_hybrid.launch.py
+│   ├── xbox_ctrl.py
+│   ├── dammen_continue.py
+│   └── volledig_bord_3.py
+├── tutorials/
+└── README.md
 ```
 
 ## Troubleshooting
 
-### RViz doesn't display / black screen
-Check that the display variable is set:
-```bash
-echo $DISPLAY
-```
-The container must have access to the same X display as the host.
-If RViz reports that it cannot connect to the display, allow local Docker containers to access the X server:
+### RViz cannot connect to the display
+
+From WSL or Linux, allow local Docker containers to access the X server:
 
 ```bash
 xhost +local:docker
 ```
-The permission can later be revoked with:
+
+To revoke the permission later:
+
 ```bash
 xhost -local:docker
 ```
-If necessary, software rendering can also be tested with:
+
+If rendering is unstable:
+
 ```bash
 export LIBGL_ALWAYS_SOFTWARE=1
 ```
 
-### Nodes crash with SIGABRT
-* Check Docker has enough memory (Settings → Resources → 4GB+)
-* Ensure `ipc: host` is set in docker-compose.yml
+### The container has too little memory
 
-### Cannot connect to robot
-Check that the robot is reachable from inside the container:
+Docker-backed RViz and MoveIt can require at least 4 GB of memory. Increase the
+Docker/WSL memory limit if nodes crash or use substantial swap.
+
+### The robot is unreachable
+
+Check connectivity from the host and container:
 
 ```bash
-ping <robot_ip>
+ping 192.168.1.237
+docker compose run --rm xarm7-ctl bash
+ping 192.168.1.237
 ```
 
-Check that ROS receives the physical robot state:
+Verify that ROS is receiving the robot state:
 
 ```bash
 ros2 topic echo /joint_states
 ```
 
-When using the real robot configuration, RViz should reflect the joint state reported by the physical robot.
+### Xbox controller is not found
 
-## Stopping
-If the container was started with `docker compose run --rm`, stop it with `Ctrl+C`.
-To stop containers started by the Compose project:
+Confirm that `/dev/input` is mounted and visible in the container:
+
+```bash
+ls /dev/input
+```
+
+Verify that the Linux xpad driver has created the controller device. Test scripts
+that read the controller should run in the hybrid container.
+
+### Nodes crash with SIGABRT
+
+The Compose configuration uses `ipc: host` and host networking. Confirm that
+Docker Desktop or Docker Engine has enough memory and resources.
+
+## Stopping the environment
+
+For `docker compose run --rm`, stop the container with `Ctrl+C`.
+
+To stop containers and remove Compose resources:
 
 ```bash
 docker compose down
 ```
 
-Run this command from the directory containing `docker-compose.yml`.
+The `overlay_ws` volume is retained unless it is removed explicitly.
 
-## License
-This project uses:
-* [xarm_ros2](https://github.com/xArm-Developer/xarm_ros2) - xArm ROS 2 packages
-* [MoveIt 2](https://moveit.ros.org/) - Motion planning framework
-* [ROS 2 Humble](https://docs.ros.org/en/humble/) - Robot Operating System
+## Technologies
 
+- [ROS 2 Humble](https://docs.ros.org/en/humble/)
+- [MoveIt 2](https://moveit.ros.org/)
+- [MoveIt Servo](https://moveit.picknik.ai/main/doc/examples/realtime_servo/realtime_servo_tutorial.html)
+- [xArm ROS 2 packages](https://github.com/xArm-Developer/xarm_ros2)
+- [xArm Python SDK](https://github.com/xArm-Developer/xArm-Python-SDK)
