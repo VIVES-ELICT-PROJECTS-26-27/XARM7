@@ -145,6 +145,9 @@ TRAVEL_Y = None
 Z_CORRECTIE = 0.031
 OPTILLEN = 0.045       # de schijf wordt zoveel opgetild tijdens het verplaatsen (m); bepaalt ook de home-hoogte
 GRIJP_DIEPTE = 0.022   # de arm zakt zoveel (m) onder de bovenkant van de schijf
+PLAN_TIMEOUT_SEC = 30.0            # langer wachten op een plan = de planner hangt
+UITVOER_TIMEOUT_SEC = 180.0        # een beweging op 5 % snelheid duurt even; langer = de arm voert niet uit
+OPNEEM_LAGER = 0.003             # bij het OPNEMEN zakt de arm zoveel (m) dieper (0,3 cm); het loslaten blijft op dezelfde hoogte
 LOSLAAT_HOGER_BORD = 0.005       # op het bord wordt een schijf zoveel (m) hoger losgelaten (0,5 cm)
 LOSLAAT_HOGER_KANT = 0.010       # naast het bord (geslagen stukken, tijdelijk opzij) zoveel (m) hoger (1 cm)
 RESET_EXTRA_PAK_DIEPTE = 0.005   # bij het terugzetten (s) 0,5 cm dieper grijpen
@@ -158,7 +161,7 @@ BOX_ID = SCHIJF_IDS[0]  # de schijf die nu wordt verplaatst; wordt per zet gekoz
 # --- Gripper (G2) met de MoveIt-planner, net als test_gripper.py ---
 # drive_joint (rad): 0 = helemaal open, 0.85 = helemaal dicht. Een schijf is 30 mm breed: de vingers raken hem
 # vanaf ongeveer 0.55 rad; 0.82 knijpt hem vast. MoveIt verwacht de drive_joint plus 5 mimic-gewrichten.
-GRIPPER_OPEN = 0.0
+GRIPPER_OPEN = 0.3     # 'open' en rust-stand (rad): iets gesloten; 0.0 = helemaal open, hoger = dichter (de vingers raken een schijf vanaf ~0.55)
 GRIPPER_DICHT = 0.82
 GRIPPER_AANTAL_GEWRICHTEN = 6
 GRIPPER_PLAN_SERVICE = "/xarm_gripper_joint_plan"
@@ -868,14 +871,22 @@ def plan_and_execute(node, plan_client, request, execute_client):
     """Plant en voert uit. Meldt apart of het PLANNEN of het UITVOEREN mislukte."""
     log = node.get_logger()
     future = plan_client.call_async(request)
-    rclpy.spin_until_future_complete(node, future)
+    rclpy.spin_until_future_complete(node, future, timeout_sec=PLAN_TIMEOUT_SEC)
+    if not future.done():
+        log.error(f"De planner antwoordt niet binnen {PLAN_TIMEOUT_SEC:.0f} s (hij hangt waarschijnlijk nog in een vorige "
+                  "uitvoering). Herstart de planner en zet de arm weer klaar (mode 1, state 0, err 0).")
+        return False
     if future.result() is None or not future.result().success:
         log.warn("PLANNEN mislukt (geen pad gevonden: buiten bereik, botsing of ongeldige startstand).")
         return False
     exec_req = PlanExec.Request()
     exec_req.wait = True
     future = execute_client.call_async(exec_req)
-    rclpy.spin_until_future_complete(node, future)
+    rclpy.spin_until_future_complete(node, future, timeout_sec=UITVOER_TIMEOUT_SEC)
+    if not future.done():
+        log.error(f"De arm meldt niet binnen {UITVOER_TIMEOUT_SEC:.0f} s dat de beweging klaar is. Controleer /xarm/robot_states "
+                  "(mode 1, state 0 of 2, err 0) en herstart de planner.")
+        return False
     if future.result() is None or not getattr(future.result(), "success", True):
         log.warn("UITVOEREN mislukt (plan is gelukt, maar de arm voerde het niet uit: controleer "
                  "/xarm/robot_states op mode 1, state 0 of 2 en err 0, en de controller).")
@@ -973,7 +984,7 @@ def attach_box(node, prim, height):
     # de schijf min GRIJP_DIEPTE, dus het middelpunt ligt op tcp-z = CLEARANCE - GRIJP_DIEPTE
     # + halve hoogte. (TCP_OFFSET hoort hier niet: dat verschuift alleen het doel van de planner.)
     rel = Pose()
-    rel.position.z = CLEARANCE - GRIJP_DIEPTE + height / 2.0
+    rel.position.z = CLEARANCE - GRIJP_DIEPTE + OPNEEM_LAGER + height / 2.0   # tcp staat OPNEEM_LAGER lager, dus de schijf hoger t.o.v. de tcp
     rel.orientation.x = 1.0
     rel.orientation.w = 0.0
 
@@ -1302,7 +1313,7 @@ def verplaats_schijf(node, log, naam, doel_x, doel_y, doel_laag=0, extra_pak_die
                  + (f"Arm staat op x={huidig[0] * 1000:.0f}, y={huidig[1] * 1000:.0f}, z={huidig[2] * 1000:.0f} mm."
                     if huidig else "Positie van de arm onbekend (TF)."))
         return None
-    if not straight_to(node, straight, execute, make_pose(x, y, pak_z)):
+    if not straight_to(node, straight, execute, make_pose(x, y, pak_z - OPNEEM_LAGER)):
         log.warn("Recht omlaag naar de schijf mislukt (te diep? verlaag GRIJP_DIEPTE); niets vastgemaakt.")
         return None
 
@@ -1838,4 +1849,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    main()#!/usr/bin/env python3
