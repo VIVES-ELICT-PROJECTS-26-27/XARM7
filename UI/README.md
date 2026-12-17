@@ -74,6 +74,8 @@ Bovenaan [`src/test_gui.py`](../src/test_gui.py) staan de belangrijkste instelli
 
 ## Probleemoplossing
 
+- **Bewegingen in de ROS-software zijn nog niet lineair**: Via de GUI worden de robotbewegingen momenteel aangestuurd met `PlanPose` (punt-tot-punt planning) en nog niet als lineaire (cartesische) bewegingen.
+- **Dambord en damstukken nog niet in ROS**: De GUI plaatst het dambord en de damstukken nog niet in de ROS/MoveIt-omgeving en verplaatst in ROS ook nog geen damstukken.
 - **Fysieke arm reageert niet / geen verbinding**: Controleer of je in hetzelfde netwerk zit als de xArm, of `ROBOT_IP` in `src/test_gui.py` klopt, en of de noodstop niet is ingeschakeld.
 - **Container stopt bij moduswissel**: Zet `KILL_EXTERNAL_STACK = False` of `AUTO_START_LAUNCH = False` in `src/test_gui.py`.
 - **Geen GUI-venster zichtbaar (X11/WSLg)**: Controleer in de container of `echo $DISPLAY` een waarde teruggeeft (zoals `:0`) en of `docker compose up -d` vanuit WSL2 (met WSLg) of Linux is gestart.

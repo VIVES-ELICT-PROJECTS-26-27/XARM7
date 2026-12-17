@@ -93,6 +93,8 @@ De omzetting van damvelden (`a1` t/m `j10`) naar robotcoördinaten in [`src/test
 
 ## Bekende bugs & aandachtspunten
 
+- **Bewegingen via de GUI zijn nog niet lineair**: De GUI stuurt bewegingen in de ROS-software momenteel aan via punt-tot-punt pose-planning (`PlanPose` in [`src/test_gui.py`](src/test_gui.py)) en nog niet via lineaire (cartesische) paden.
+- **Dambord en damstukken nog niet in ROS-omgeving**: De GUI plaatst het dambord en de damstukken momenteel nog niet in de ROS/MoveIt-planningssituatie en verplaatst daarbinnen ook nog geen virtuele damstukken.
 - **Verbinding met de fysieke xArm7**: De bewegingen werken in **simulatie**, maar het verbinden/bewegen op de fysieke arm is nog niet op alle omgevingen stabiel. Controleer altijd of `ROBOT_IP` in `src/test_gui.py` (standaard `192.168.1.237`) klopt en of TCP-poorten `502` en `30001` bereikbaar zijn.
 - **Container stopt bij moduswissel in de GUI**: `src/test_gui.py` heeft standaard `AUTO_START_LAUNCH = True` en `KILL_EXTERNAL_STACK = True`. Als de container al met `entrypoint.sh` (`planner`) als hoofdproces draait, kan het wisselen tussen simulatie en robotarm de container stoppen. Zet in dat geval `KILL_EXTERNAL_STACK = False` of `AUTO_START_LAUNCH = False` in `src/test_gui.py`.
 - **Geen GUI / RViz zichtbaar**: Op Windows moet Docker vanuit **WSL2** met werkende **WSLg** gestart worden (`DISPLAY=:0` moet geldig zijn in de container).
