@@ -1,0 +1,13 @@
+# Python-afhankelijkheden (pip)
+PySide6>=6.5.0
+pydraughts>=0.6.0
+
+# Let op: ROS 2-pakketten worden via het ROS 2-systeem / colcon-workspace geïnstalleerd
+# (niet via pip):
+# - rclpy
+# - rcl_interfaces
+# - sensor_msgs
+# - geometry_msgs
+# - tf2_ros
+# - xarm_msgs
+# - moveit_msgs
