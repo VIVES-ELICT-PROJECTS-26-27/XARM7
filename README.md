@@ -45,6 +45,24 @@ In de GUI kun je kiezen tussen **Simulatie** (geen fysieke arm nodig) en **Robot
 
 ---
 
+## Positiebepaling & Kalibratie
+
+De omzetting van damvelden (`a1` t/m `j10`) naar robotcoördinaten in `UI/test_gui.py` (`square_to_board_coords`) werkt op basis van vaste bordafmetingen en kalibratie-offsets:
+
+- **Bord & veldgrootte**: Het bord is `450.0` × `450.0` mm (`BOARD_DIM_MM`), verdeeld in 10×10 velden van `45.0` mm (`SQUARE_SIZE_MM`). De rand van het bord staat op `175.0` mm voor de robotbasis (`BASE_TO_BOARD_EDGE_X_MM`).
+- **Assenstelsel**: Rijen (`1`–`10`) lopen langs de X-as (`RANK_DIR_X = 1`), kolommen (`a`–`j`) langs de negatieve Y-as (`FILE_DIR_Y = -1`). De grijper wijst altijd recht naar beneden (`ROLL_DEG = 180.0`, `PITCH_DEG = 0.0`, `YAW_DEG = 0.0`).
+- **Hoek- & totaaloffsets**:
+  - `GLOBAL_OFFSET_X_MM` / `GLOBAL_OFFSET_Y_MM`: verschuift het volledige bord.
+  - `CORNER_OFFSETS_MM` (`a1`, `j1`, `a10`, `j10`): past een bilineaire interpolatie toe over de 4 hoeken als het fysieke bord licht gedraaid of verschoven ligt.
+  - `SIM_OFFSET_X_MM` (`220.0` mm) / `SIM_OFFSET_Y_MM` (`0.0` mm): extra offset die alleen actief is in simulatiemodus.
+- **Z-hoogtes & aflegzone**:
+  - Verplaatsen: `125.0` mm (`Z_TRAVEL_HEIGHT_MM`)
+  - Oppakken: `98.0` mm (`Z_PICK_HEIGHT_MM`)
+  - Neerzetten: `110.0` mm (`Z_PLACE_HEIGHT_MM`)
+  - Geslagen stukken worden naast het bord neergelegd vanaf `DISCARD_BASE_X_MM = 45.0`, `DISCARD_BASE_Y_MM = -480.0` (met tussenstappen van `35.0` mm).
+
+---
+
 ## Wat vind je terug in deze repo?
 
 | Map / Bestand | Inhoud |
